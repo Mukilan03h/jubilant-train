@@ -137,3 +137,23 @@ The speakrs models (pyannote community-1) are CC-BY-4.0 and need credit if that 
 
 Embedding similarity on FLEURS clips: same speaker 0.68–0.91 cosine, different speakers ≤ 0.59,
 which supports the 0.75 starting threshold of FR-7.3.
+
+## Channel split as built (Phase 2)
+
+* `separate_channels` (recording preference, default on) takes effect only when both a microphone and a
+  system device are recorded. Mic-only or system-only recordings use the upstream mixed path, so an
+  in-room meeting on one laptop mic is not mislabelled "You" and can still be diarized.
+* The ring buffer, mixer and `audio.mp4` are unchanged. `ChannelVad` runs one Silero VAD per role on the
+  same aligned windows, so both channels share the recording timeline.
+* Ordering: a mic segment is held until the system VAD has run 700 ms past its end and no open system
+  speech could overlap it (bounded at 15 s). With the single transcription worker this means a system
+  segment is transcribed before any mic copy of it, and the live echo guard only has to check mic against
+  recent system text. Verified with real Silero VAD on FLEURS speech plus -20 dB bleed
+  (`channel_split::tests::real_speech_is_split_by_role_on_one_timeline`).
+* Echo guard (FR-4.3): overlap within 1 s, then character similarity >= 0.75 or >= 80% of the mic's words
+  in the system text; short acknowledgements need an exact match. Applied live in the worker and again over
+  the whole meeting in `save_transcript` (only for segments that carry a channel).
+* `system_audio.wav`: system channel only, 16 kHz mono PCM16, 48→16 kHz windowed-sinc decimator (aligned to
+  the input timeline), header rewritten every second so a crash leaves a valid file. Written only when audio
+  saving is on. Input for Phase 3 diarization.
+* Re-transcription and import read the mixed file, so they stay on the upstream path (no channels).

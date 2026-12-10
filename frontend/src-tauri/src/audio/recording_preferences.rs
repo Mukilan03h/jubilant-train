@@ -30,6 +30,14 @@ pub struct RecordingPreferences {
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
+    /// Fork (FR-4.1): transcribe microphone and system audio separately; mic is labelled "You"
+    /// and only system audio is diarized. Off = upstream mixed transcription.
+    #[serde(default = "default_separate_channels")]
+    pub separate_channels: bool,
+}
+
+fn default_separate_channels() -> bool {
+    true
 }
 
 impl Default for RecordingPreferences {
@@ -45,6 +53,7 @@ impl Default for RecordingPreferences {
             preferred_system_device: None,
             #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
+            separate_channels: default_separate_channels(),
         }
     }
 }

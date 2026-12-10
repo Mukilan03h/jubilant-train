@@ -62,6 +62,8 @@ pub struct RecordingSaver {
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
     is_saving: Arc<Mutex<bool>>,
+    /// Fork (FR-4): system channel alone, 16 kHz, for diarization. Only with the channel split.
+    system_track: Arc<Mutex<Option<super::channel_split::SystemTrackWriter>>>,
 }
 
 impl RecordingSaver {
@@ -73,6 +75,7 @@ impl RecordingSaver {
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             is_saving: Arc::new(Mutex::new(false)),
+            system_track: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -182,8 +185,19 @@ impl RecordingSaver {
             }
         }
 
+        // Fork (FR-4): with the channel split, also keep the system channel for diarization.
+        if auto_save && super::channel_split::is_active() {
+            if let Some(folder) = &self.meeting_folder {
+                match super::channel_split::SystemTrackWriter::create(folder, 48000) {
+                    Ok(writer) => *self.system_track.lock().unwrap() = Some(writer),
+                    Err(e) => warn!("System track disabled: {}", e),
+                }
+            }
+        }
+
         // Start accumulation task
         let is_saving_clone = self.is_saving.clone();
+        let system_track = self.system_track.clone();
         let incremental_saver_arc = self.incremental_saver.clone();
         let save_audio = auto_save;
 
@@ -200,6 +214,19 @@ impl RecordingSaver {
 
                 if !should_continue {
                     break;
+                }
+
+                // Fork (FR-4): system-only chunks go to system_audio.wav, never into the mix.
+                if matches!(chunk.device_type, super::recording_state::DeviceType::System) {
+                    if let Ok(mut guard) = system_track.lock() {
+                        if let Some(writer) = guard.as_mut() {
+                            if let Err(e) = writer.write(&chunk.data) {
+                                warn!("System track write failed, stopping it: {}", e);
+                                *guard = None;
+                            }
+                        }
+                    }
+                    continue;
                 }
 
                 // Only process audio chunks if auto_save is enabled
@@ -374,6 +401,15 @@ impl RecordingSaver {
 
         // Give time for final chunks
         tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+
+        // Fork (FR-4): close system_audio.wav (its header is already valid up to the last second).
+        let system_track = self.system_track.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(writer) = system_track {
+            match writer.finalize() {
+                Ok(path) => info!("System track saved: {}", path.display()),
+                Err(e) => warn!("Failed to finalize system track: {}", e),
+            }
+        }
 
         // Check if incremental saver exists (indicates auto_save was enabled)
         let should_save_audio = self.incremental_saver.is_some();

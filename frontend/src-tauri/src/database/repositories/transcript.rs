@@ -76,6 +76,21 @@ impl TranscriptsRepository {
 
         info!("Successfully created meeting with id: {}", meeting_id);
 
+        // Fork (FR-4.3): final echo pass over the whole meeting. Only segments carrying a channel
+        // take part, so upstream (mixed) transcripts are saved exactly as before.
+        let filtered;
+        let transcripts = if transcripts.iter().any(|t| t.channel.is_some()) {
+            let mut kept = transcripts.to_vec();
+            let removed = crate::diarization::echo_guard::filter_echoes(&mut kept, echo_view);
+            if removed > 0 {
+                info!("Echo guard removed {} microphone segments before saving", removed);
+            }
+            filtered = kept;
+            &filtered[..]
+        } else {
+            transcripts
+        };
+
         // 2. Save each transcript segment with audio timing fields
         for segment in transcripts {
             let transcript_id = format!("transcript-{}", Uuid::new_v4());
@@ -160,5 +175,84 @@ impl TranscriptsRepository {
             }
             None => transcript.chars().take(200).collect(), // Fallback to the start of the transcript
         }
+    }
+}
+
+/// `(is_mic, span)` of a saved segment for the echo guard; `None` without channel or timing.
+fn echo_view(segment: &TranscriptSegment) -> Option<(bool, crate::diarization::echo_guard::Span<'_>)> {
+    let is_mic = match segment.channel.as_deref()? {
+        crate::audio::channel_split::CHANNEL_MIC => true,
+        crate::audio::channel_split::CHANNEL_SYSTEM => false,
+        _ => return None,
+    };
+    Some((
+        is_mic,
+        crate::diarization::echo_guard::Span {
+            start: segment.audio_start_time?,
+            end: segment.audio_end_time?,
+            text: &segment.text,
+        },
+    ))
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn pool() -> SqlitePool {
+        // One connection: every connection to sqlite::memory: is a separate database.
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    fn seg(text: &str, start: f64, end: f64, channel: Option<&str>) -> TranscriptSegment {
+        TranscriptSegment {
+            id: String::new(),
+            text: text.into(),
+            timestamp: "00:00".into(),
+            audio_start_time: Some(start),
+            audio_end_time: Some(end),
+            duration: Some(end - start),
+            channel: channel.map(Into::into),
+            speaker_id: (channel == Some("mic")).then(|| "you".into()),
+            engine: Some("shruti".into()),
+            language: Some("ta".into()),
+            ..Default::default()
+        }
+    }
+
+    async fn saved(pool: &SqlitePool, meeting_id: &str) -> Vec<(String, Option<String>, Option<String>, Option<String>)> {
+        sqlx::query_as("SELECT transcript, channel, speaker_id, engine FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time")
+            .bind(meeting_id)
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn mixed_transcripts_are_saved_unchanged() {
+        let pool = pool().await;
+        // Identical overlapping text without channels must not be touched.
+        let segments = vec![seg("same words said here", 0.0, 2.0, None), seg("same words said here", 0.1, 2.1, None)];
+        let id = TranscriptsRepository::save_transcript(&pool, "m", &segments, None).await.unwrap();
+        assert_eq!(saved(&pool, &id).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn channel_transcripts_drop_mic_echo_and_keep_new_columns() {
+        let pool = pool().await;
+        let segments = vec![
+            seg("shall we review the budget now", 0.0, 3.0, Some("system")),
+            seg("shall we review the budget now", 0.2, 3.1, Some("mic")),
+            seg("yes let's start with marketing", 4.0, 6.0, Some("mic")),
+        ];
+        let id = TranscriptsRepository::save_transcript(&pool, "m", &segments, None).await.unwrap();
+        let rows = saved(&pool, &id).await;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], ("shall we review the budget now".into(), Some("system".into()), None, Some("shruti".into())));
+        assert_eq!(rows[1].1.as_deref(), Some("mic"));
+        assert_eq!(rows[1].2.as_deref(), Some("you"));
     }
 }

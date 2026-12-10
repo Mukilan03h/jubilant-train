@@ -161,6 +161,13 @@ impl ContinuousVadProcessor {
         Ok(resampled)
     }
 
+    /// Start (ms on this processor's timeline) of the speech segment the VAD has confirmed and
+    /// not yet closed, if any. Read-only; used to order per-channel output (fork, FR-4.3).
+    pub fn open_speech_start_ms(&self) -> Option<f64> {
+        self.in_speech
+            .then(|| self.speech_start_sample as f64 * 1000.0 / VAD_SAMPLE_RATE as f64)
+    }
+
     /// Flush any remaining audio and return final speech segments
     pub fn flush(&mut self) -> Result<Vec<SpeechSegment>> {
         debug!("VAD flush: in_speech={}, current_speech_len={}, buffer_len={}, speech_segments_queued={}",

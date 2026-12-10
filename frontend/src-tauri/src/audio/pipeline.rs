@@ -988,6 +988,8 @@ pub struct AudioPipeline {
     mixer: ProfessionalAudioMixer,
     // Recording sender for pre-mixed audio
     recording_sender_for_mixed: Option<mpsc::UnboundedSender<AudioChunk>>,
+    /// Fork (FR-4): per-role VAD when mic and system are transcribed separately; `None` = upstream.
+    channel_split: Option<super::channel_split::ChannelVad>,
 }
 
 impl AudioPipeline {
@@ -1063,6 +1065,7 @@ impl AudioPipeline {
             ring_buffer,
             mixer,
             recording_sender_for_mixed: None,  // Will be set by manager
+            channel_split: None,
         })
     }
 
@@ -1137,31 +1140,35 @@ impl AudioPipeline {
         // Previous 2x gain was causing excessive limiting/distortion
         let mixed_with_gain = mixed_clean;
 
-        // STEP 3: Send mixed audio for transcription (VAD + Whisper)
-        match self.vad_processor.process_audio(&mixed_with_gain) {
-            Ok(speech_segments) => {
-                for segment in speech_segments {
-                    let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
-                    if segment.samples.len() >= 800 {
-                        self.log_stats.record_segment(duration_ms);
-                        let transcription_chunk = AudioChunk {
-                            data: segment.samples,
-                            sample_rate: 16000,
-                            timestamp: segment.start_timestamp_ms / 1000.0,
-                            chunk_id: self.chunk_id_counter,
-                            device_type: DeviceType::Microphone,
-                        };
-                        if self.transcription_sender.send(transcription_chunk).is_err() {
-                            self.log_stats.send_failures += 1;
-                        } else {
-                            self.chunk_id_counter += 1;
-                        }
-                    } else {
-                        self.log_stats.short += 1;
+        // STEP 3: Send speech for transcription (VAD + engine). With the channel split, each role
+        // has its own VAD on the same aligned window; otherwise the mix is used (upstream).
+        if let Some(split) = self.channel_split.as_mut() {
+            let output = split.process(mic_window, sys_window);
+            for error in &output.errors {
+                self.log_stats.record_vad_failure(VadOperation::Process, error);
+            }
+            for (role, segment) in output.segments {
+                self.send_speech_segment(segment, role);
+            }
+            // The system channel alone, for diarization (`system_audio.wav`).
+            if let Some(ref sender) = self.recording_sender_for_mixed {
+                let _ = sender.send(AudioChunk {
+                    data: sys_window.to_vec(),
+                    sample_rate: self.sample_rate,
+                    timestamp,
+                    chunk_id: self.chunk_id_counter,
+                    device_type: DeviceType::System,
+                });
+            }
+        } else {
+            match self.vad_processor.process_audio(&mixed_with_gain) {
+                Ok(speech_segments) => {
+                    for segment in speech_segments {
+                        self.send_speech_segment(segment, DeviceType::Microphone);
                     }
                 }
+                Err(error) => self.log_stats.record_vad_failure(VadOperation::Process, &error),
             }
-            Err(error) => self.log_stats.record_vad_failure(VadOperation::Process, &error),
         }
 
         // STEP 4: Send mixed audio for recording (WAV file)
@@ -1180,32 +1187,47 @@ impl AudioPipeline {
     fn flush_remaining_audio(&mut self) -> Result<()> {
         #[cfg(target_os = "linux")]
         self.mix_ready(true, 0.0);
+        if let Some(split) = self.channel_split.as_mut() {
+            let output = split.flush();
+            for error in &output.errors {
+                self.log_stats.record_vad_failure(VadOperation::Flush, error);
+            }
+            for (role, segment) in output.segments {
+                self.send_speech_segment(segment, role);
+            }
+            return Ok(());
+        }
         match self.vad_processor.flush() {
             Ok(final_segments) => {
                 for segment in final_segments {
-                    let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
-                    if segment.samples.len() >= 800 {
-                        self.log_stats.record_segment(duration_ms);
-                        let transcription_chunk = AudioChunk {
-                            data: segment.samples,
-                            sample_rate: 16000,
-                            timestamp: segment.start_timestamp_ms / 1000.0,
-                            chunk_id: self.chunk_id_counter,
-                            device_type: DeviceType::Microphone,
-                        };
-                        if self.transcription_sender.send(transcription_chunk).is_err() {
-                            self.log_stats.send_failures += 1;
-                        } else {
-                            self.chunk_id_counter += 1;
-                        }
-                    } else {
-                        self.log_stats.short += 1;
-                    }
+                    self.send_speech_segment(segment, DeviceType::Microphone);
                 }
             }
             Err(error) => self.log_stats.record_vad_failure(VadOperation::Flush, &error),
         }
         Ok(())
+    }
+
+    /// Sends one VAD speech segment to transcription. Mixed audio is tagged `Microphone`, as upstream.
+    fn send_speech_segment(&mut self, segment: super::vad::SpeechSegment, device_type: DeviceType) {
+        let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
+        if segment.samples.len() < 800 {
+            self.log_stats.short += 1;
+            return;
+        }
+        self.log_stats.record_segment(duration_ms);
+        let transcription_chunk = AudioChunk {
+            data: segment.samples,
+            sample_rate: 16000,
+            timestamp: segment.start_timestamp_ms / 1000.0,
+            chunk_id: self.chunk_id_counter,
+            device_type,
+        };
+        if self.transcription_sender.send(transcription_chunk).is_err() {
+            self.log_stats.send_failures += 1;
+        } else {
+            self.chunk_id_counter += 1;
+        }
     }
 
     fn emit_log_summary(&mut self, final_summary: bool) {
@@ -1232,6 +1254,8 @@ impl AudioPipeline {
 pub struct AudioPipelineManager {
     pipeline_handle: Option<JoinHandle<Result<()>>>,
     audio_sender: Option<mpsc::UnboundedSender<AudioChunk>>,
+    /// Fork (FR-4): transcribe mic and system separately. Set before `start`.
+    separate_channels: bool,
 }
 
 impl AudioPipelineManager {
@@ -1239,7 +1263,13 @@ impl AudioPipelineManager {
         Self {
             pipeline_handle: None,
             audio_sender: None,
+            separate_channels: false,
         }
+    }
+
+    /// Fork (FR-4): run one VAD per role instead of one on the mix. The recording is still mixed.
+    pub fn set_separate_channels(&mut self, enabled: bool) {
+        self.separate_channels = enabled;
     }
 
     /// Start the audio pipeline with device information for adaptive buffering
@@ -1281,6 +1311,19 @@ impl AudioPipelineManager {
         // CRITICAL FIX: Connect recording sender to receive pre-mixed audio
         // This ensures both mic AND system audio are captured in recordings
         pipeline.recording_sender_for_mixed = recording_sender;
+        if self.separate_channels {
+            match super::channel_split::ChannelVad::new(sample_rate, VAD_REDEMPTION_TIME_MS) {
+                Ok(split) => {
+                    pipeline.channel_split = Some(split);
+                    info!("Channel split enabled: microphone and system audio are transcribed separately");
+                }
+                Err(e) => {
+                    // Fall back to the upstream mixed path rather than failing the recording.
+                    warn!("Channel split unavailable, transcribing mixed audio: {}", e);
+                    super::channel_split::set_active(false);
+                }
+            }
+        }
 
         let handle = tokio::spawn(async move {
             pipeline.run().await

@@ -16,6 +16,8 @@ export interface RecordingPreferences {
   file_format: string;
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+  /** Fork (FR-4.1): transcribe microphone ("You") and system audio separately. Default on. */
+  separate_channels?: boolean;
 }
 
 interface RecordingSettingsProps {
@@ -29,7 +31,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     file_format: 'mp4',
     device_selection_version: [1, 1],
     preferred_mic_device: null,
-    preferred_system_device: null
+    preferred_system_device: null,
+    separate_channels: true
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -85,6 +88,12 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     await Analytics.track('auto_save_recording_toggled', {
       enabled: enabled.toString()
     });
+  };
+
+  const handleSeparateChannelsToggle = async (enabled: boolean) => {
+    const newPreferences = { ...preferences, separate_channels: enabled };
+    setPreferences(newPreferences);
+    await savePreferences(newPreferences);
   };
 
   const handleDeviceChange = async (devices: SelectedDevices) => {
@@ -232,6 +241,23 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           </div>
         </div>
       )}
+
+      {/* Fork (FR-4): separate microphone and system audio */}
+      <div className="flex items-center justify-between p-4 border rounded-lg">
+        <div className="flex-1">
+          <div className="font-medium">Separate My Voice From Others</div>
+          <div className="text-sm text-gray-600">
+            Transcribe your microphone and the meeting audio separately. Your speech is labelled
+            "You"; other participants are told apart after the meeting. Takes effect from the next
+            recording, when both a microphone and system audio are recorded.
+          </div>
+        </div>
+        <Switch
+          checked={preferences.separate_channels ?? true}
+          onCheckedChange={handleSeparateChannelsToggle}
+          disabled={saving || isRecording}
+        />
+      </div>
 
       {/* Recording Notification Toggle */}
       <div className="flex items-center justify-between p-4 border rounded-lg">

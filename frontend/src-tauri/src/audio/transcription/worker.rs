@@ -232,6 +232,9 @@ pub fn start_transcription_task<R: Runtime>(
             worker_handles.push(tokio::spawn(async move {
                 let mut stats = WorkerLogStats::default();
                 let mut last_summary = Instant::now();
+                // Fork (FR-4.3): drop microphone copies of system speech.
+                let mut echo_guard = crate::diarization::echo_guard::LiveEchoGuard::default();
+                let mut echoes_dropped = 0u64;
 
                 while let Some(chunk) = {
                     let mut receiver = work_receiver_clone.lock().await;
@@ -246,6 +249,7 @@ pub fn start_transcription_task<R: Runtime>(
 
                     let chunk_timestamp = chunk.timestamp;
                     let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
+                    let (channel, speaker_id) = crate::audio::channel_split::labels_for(&chunk.device_type);
                     let processing_started = Instant::now();
 
                     if !engine_clone.is_model_loaded().await {
@@ -258,7 +262,20 @@ pub fn start_transcription_task<R: Runtime>(
                                     stats.confidence_count += 1;
                                 }
 
-                                if should_emit_transcript(&transcript) {
+                                let chunk_end = chunk_timestamp + chunk_duration;
+                                let is_echo = match channel.as_deref() {
+                                    Some(crate::audio::channel_split::CHANNEL_SYSTEM) => {
+                                        echo_guard.record_system(chunk_timestamp, chunk_end, &transcript);
+                                        false
+                                    }
+                                    Some(crate::audio::channel_split::CHANNEL_MIC) => {
+                                        echo_guard.is_mic_echo(chunk_timestamp, chunk_end, &transcript)
+                                    }
+                                    _ => false,
+                                };
+                                if is_echo {
+                                    echoes_dropped += 1;
+                                } else if should_emit_transcript(&transcript) {
                                     if SPEECH_DETECTED_EMITTED
                                         .compare_exchange(
                                             false,
@@ -294,8 +311,8 @@ pub fn start_transcription_task<R: Runtime>(
                                         duration: chunk_duration,
                                         engine: Some(engine_id(&engine_clone)),
                                         language,
-                                        channel: None,
-                                        speaker_id: None,
+                                        channel: channel.clone(),
+                                        speaker_id: speaker_id.clone(),
                                     };
 
                                     if app_clone.emit("transcript-update", &update).is_ok() {
@@ -358,6 +375,9 @@ pub fn start_transcription_task<R: Runtime>(
                 }
 
                 emit_worker_log_snapshot(stats.snapshot_and_reset(), true);
+                if echoes_dropped > 0 {
+                    info!("Echo guard dropped {} microphone segments (speaker bleed)", echoes_dropped);
+                }
             }));
         }
 

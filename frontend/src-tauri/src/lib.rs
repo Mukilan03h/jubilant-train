@@ -53,6 +53,7 @@ pub mod openrouter;
 pub mod parakeet_engine;
 pub mod model_fetch;
 pub mod shruti_engine;
+pub mod diarization;
 pub mod state;
 pub mod summary;
 pub mod tray;

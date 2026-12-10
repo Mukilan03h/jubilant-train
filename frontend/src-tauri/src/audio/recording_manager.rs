@@ -191,6 +191,8 @@ pub struct RecordingManager {
     recording_saver: RecordingSaver,
     device_monitor: Option<AudioDeviceMonitor>,
     device_event_receiver: Option<mpsc::UnboundedReceiver<DeviceEvent>>,
+    /// Fork (FR-4): user preference to transcribe mic and system separately.
+    separate_channels: bool,
 }
 
 // SAFETY: RecordingManager contains types that we've marked as Send
@@ -211,7 +213,14 @@ impl RecordingManager {
             recording_saver: RecordingSaver::new(),
             device_monitor: Some(device_monitor),
             device_event_receiver: Some(device_event_receiver),
+            separate_channels: false,
         }
+    }
+
+    /// Fork (FR-4): applies the `separate_channels` recording preference. Takes effect only when
+    /// both a microphone and a system device are recorded; otherwise the mix is transcribed.
+    pub fn set_separate_channels(&mut self, enabled: bool) {
+        self.separate_channels = enabled;
     }
 
     // Remove app handle storage for now - will be passed directly when saving
@@ -257,6 +266,11 @@ impl RecordingManager {
         } else {
             ("No System Audio".to_string(), super::device_detection::InputDeviceKind::Unknown)
         };
+
+        // Fork (FR-4): split only when there are two roles to split.
+        let split = self.separate_channels && microphone_device.is_some() && system_device.is_some();
+        super::channel_split::set_active(split);
+        self.pipeline_manager.set_separate_channels(split);
 
         // Start the audio processing pipeline with FFmpeg adaptive mixer
         // Pipeline will: 1) Mix mic+system audio with adaptive buffering, 2) Send mixed to recording_sender,
