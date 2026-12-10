@@ -319,6 +319,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             language: update.language,
             channel: update.channel,
             speaker_id: update.speaker_id,
+            raw_text: update.raw_text,
           };
 
           // Add to buffer
@@ -391,6 +392,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             language: segment.language,
             channel: segment.channel,
             speaker_id: segment.speaker_id,
+            raw_text: (segment as any).raw_text,
           }));
 
           setTranscripts(formattedTranscripts);
@@ -436,6 +438,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       language: update.language,
       channel: update.channel,
       speaker_id: update.speaker_id,
+      raw_text: update.raw_text,
     };
 
     setTranscripts(prev => {

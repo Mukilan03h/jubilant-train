@@ -39,6 +39,8 @@ impl TranscriptionProvider for ParakeetProvider {
                 confidence: None, // Parakeet doesn't provide confidence scores
                 is_partial: false, // Parakeet doesn't provide partial results
                 language: None,
+                engine: None,
+                raw_text: None,
             }),
             Err(e) => Err(TranscriptionError::EngineFailed(e.to_string())),
         }

@@ -50,6 +50,12 @@ export interface ShrutiSettings {
   loops: 'cut' | 'off';
   /** Names and product terms; passed to the summary prompt (FR-1.7) */
   keywords: string[];
+  /** Auto routing (FR-3): "off", or the engine for segments detected as English */
+  englishEngine: 'off' | 'parakeet' | 'whisper';
+  /** Model of that engine; "" uses its default */
+  englishModel: string;
+  /** Detection confidence needed before a segment leaves Shruti */
+  routeMinProb: number;
 }
 
 export const SHRUTI_PROVIDER = 'shruti' as const;

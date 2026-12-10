@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod commands;
 pub mod engine;
 pub mod model;
+pub mod routing;
 pub mod settings;
 
 pub use engine::{ShrutiEngine, ShrutiModelInfo};

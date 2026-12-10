@@ -21,6 +21,7 @@ export interface Transcript {
   language?: string;        // language detected by the engine, e.g. "ta" or "en"
   channel?: string;         // "mic" | "system" when channels are transcribed separately
   speaker_id?: string;      // "you" for the mic channel; "S1", "S2", ... after diarization
+  raw_text?: string;        // engine text before post-processing (FR-8.3), when it differs
 }
 
 export interface TranscriptUpdate {
@@ -40,6 +41,7 @@ export interface TranscriptUpdate {
   language?: string;        // language detected by the engine, e.g. "ta" or "en"
   channel?: string;         // "mic" | "system" when channels are transcribed separately
   speaker_id?: string;      // "you" for the mic channel; "S1", "S2", ... after diarization
+  raw_text?: string;        // engine text before post-processing (FR-8.3), when it differs
 }
 
 export interface Block {

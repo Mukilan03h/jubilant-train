@@ -201,28 +201,43 @@ pub async fn batch_engine<R: Runtime>(app: &AppHandle<R>, model: Option<&str>) -
     Ok(engine)
 }
 
-/// Transcribes one batch segment. Returns (text, language).
-pub async fn batch_transcribe(
-    engine: &ShrutiEngine,
-    samples: Vec<f32>,
-    language_hint: Option<&str>,
-) -> anyhow::Result<(String, Option<String>)> {
-    let model_language = engine
-        .current_model()
-        .await
-        .and_then(|id| super::catalog::ModelId::parse(&id).map(|m| m.language));
-    let options = crate::audio::transcription::ShrutiProvider::options_for(engine, language_hint, model_language.as_deref());
-    let out = engine.transcribe(samples, options).await?;
-    Ok((out.text, out.language))
+/// The English engine for auto routing (FR-3) in a batch job, or `None` when routing is off or
+/// its model is unavailable (then Shruti transcribes everything, as without routing).
+pub async fn batch_english_engine(engine: &ShrutiEngine) -> Option<super::routing::EnglishEngine> {
+    let settings = super::settings::ShrutiSettings::load(engine.models_dir());
+    match super::routing::english_engine(&settings).await {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!("Auto routing is on but the English engine is unavailable; using Shruti only: {:#}", e);
+            None
+        }
+    }
 }
 
-/// Frees Shruti after a batch job unless a recording is using it.
+/// Transcribes one batch segment (with routing and post-processing).
+pub async fn batch_transcribe(
+    engine: &ShrutiEngine,
+    english: Option<&super::routing::EnglishEngine>,
+    samples: Vec<f32>,
+    language_hint: Option<&str>,
+) -> anyhow::Result<super::routing::SegmentText> {
+    super::routing::transcribe_segment(engine, english, samples, language_hint).await
+}
+
+/// Frees Shruti, and the English engine used for routing, after a batch job unless a recording
+/// is using them.
 pub async fn unload_after_batch() {
-    let _guard = crate::audio::common::acquire_engine_lifecycle_lock().await;
-    if crate::audio::recording_commands::is_recording().await {
-        return;
-    }
-    if let Ok(engine) = engine() {
+    let routed_to = {
+        let _guard = crate::audio::common::acquire_engine_lifecycle_lock().await;
+        if crate::audio::recording_commands::is_recording().await {
+            return;
+        }
+        let Ok(engine) = engine() else { return };
         engine.unload().await;
+        let settings = super::settings::ShrutiSettings::load(engine.models_dir());
+        settings.routes().then(|| settings.english_engine.clone())
+    };
+    if let Some(english) = routed_to {
+        crate::audio::common::unload_engine_after_batch(english == "parakeet").await;
     }
 }

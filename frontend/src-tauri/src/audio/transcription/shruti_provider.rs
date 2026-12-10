@@ -4,6 +4,7 @@
 // so the live worker, re-transcription and import share one code path.
 
 use super::provider::{TranscriptionError, TranscriptionProvider, TranscriptResult};
+use crate::shruti_engine::routing::EnglishEngine;
 use crate::shruti_engine::settings::ShrutiSettings;
 use crate::shruti_engine::{DecodeOptions, ShrutiEngine};
 use async_trait::async_trait;
@@ -14,11 +15,17 @@ const MIN_SAMPLES: usize = 1600;
 
 pub struct ShrutiProvider {
     engine: Arc<ShrutiEngine>,
+    /// English engine for auto routing (FR-3); `None` keeps every segment on Shruti.
+    english: Option<EnglishEngine>,
 }
 
 impl ShrutiProvider {
     pub fn new(engine: Arc<ShrutiEngine>) -> Self {
-        Self { engine }
+        Self { engine, english: None }
+    }
+
+    pub fn with_english(engine: Arc<ShrutiEngine>, english: Option<EnglishEngine>) -> Self {
+        Self { engine, english }
     }
 
     /// Decode options from the saved Shruti settings. A per-call language hint ("en" or the
@@ -45,19 +52,17 @@ impl TranscriptionProvider for ShrutiProvider {
         if audio.len() < MIN_SAMPLES {
             return Err(TranscriptionError::AudioTooShort { samples: audio.len(), minimum: MIN_SAMPLES });
         }
-        let model_language = self
-            .engine
-            .current_model()
-            .await
-            .and_then(|id| crate::shruti_engine::catalog::ModelId::parse(&id).map(|m| m.language));
-        let model_language = model_language.ok_or(TranscriptionError::ModelNotLoaded)?;
-        let options = Self::options_for(&self.engine, language.as_deref(), Some(&model_language));
-        match self.engine.transcribe(audio, options).await {
-            Ok(out) => Ok(TranscriptResult {
-                text: out.text.trim().to_string(),
+        if self.engine.current_model().await.is_none() {
+            return Err(TranscriptionError::ModelNotLoaded);
+        }
+        match crate::shruti_engine::routing::transcribe_segment(&self.engine, self.english.as_ref(), audio, language.as_deref()).await {
+            Ok(seg) => Ok(TranscriptResult {
+                text: seg.text,
                 confidence: None, // the decoder exposes no calibrated confidence
                 is_partial: false,
-                language: out.language,
+                language: seg.language,
+                engine: Some(seg.engine),
+                raw_text: seg.raw_text,
             }),
             Err(e) => Err(TranscriptionError::EngineFailed(e.to_string())),
         }

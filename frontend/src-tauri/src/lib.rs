@@ -55,6 +55,7 @@ pub mod model_fetch;
 pub mod shruti_engine;
 pub mod diarization;
 pub mod meeting_bot;
+pub mod postprocess;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -681,6 +682,7 @@ pub fn run() {
             shruti_engine::commands::set_models_directory(&_app.handle());
             // Speaker identification models (downloaded only on request)
             diarization::commands::set_models_directory(&_app.handle());
+            postprocess::commands::set_models_directory(&_app.handle());
 
             // Initialize Parakeet engine on startup
             tauri::async_runtime::spawn(async {
@@ -824,6 +826,12 @@ pub fn run() {
             diarization::commands::diarization_get_settings,
             diarization::commands::diarization_save_settings,
             diarization::commands::diarization_start,
+            postprocess::commands::postprocess_get_status,
+            postprocess::commands::postprocess_save_settings,
+            postprocess::commands::postprocess_download_model,
+            postprocess::commands::postprocess_cancel_download,
+            postprocess::commands::postprocess_delete_model,
+            postprocess::commands::postprocess_preview,
             meeting_bot::commands::meeting_bot_get_settings,
             meeting_bot::commands::meeting_bot_save_settings,
             meeting_bot::commands::meeting_bot_test_connection,

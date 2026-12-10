@@ -231,8 +231,17 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
             if !engine.is_loaded().await {
                 crate::shruti_engine::commands::shruti_validate_model_ready_with_config(app).await?;
             }
+            // Auto routing (FR-3): load the English engine once, before recording starts.
+            let settings = crate::shruti_engine::settings::ShrutiSettings::load(engine.models_dir());
+            let english = match crate::shruti_engine::routing::english_engine(&settings).await {
+                Ok(english) => english,
+                Err(e) => {
+                    warn!("Auto routing is on but the English engine is unavailable; using Shruti only: {:#}", e);
+                    None
+                }
+            };
             Ok(TranscriptionEngine::Provider(Arc::new(
-                super::shruti_provider::ShrutiProvider::new(engine),
+                super::shruti_provider::ShrutiProvider::with_english(engine, english),
             )))
         }
         "localWhisper" | _ => {

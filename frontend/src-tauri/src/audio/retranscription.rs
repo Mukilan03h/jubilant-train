@@ -324,6 +324,13 @@ async fn run_retranscription<R: Runtime>(
     };
     let engine_name = if use_shruti { "shruti" } else if use_parakeet { "parakeet" } else { "whisper" };
     let mut segment_languages: Vec<Option<String>> = Vec::new();
+    // Per segment: the engine that wrote it (auto routing, FR-3) and the raw engine text (FR-8.3).
+    let mut segment_engines: Vec<Option<String>> = Vec::new();
+    let mut segment_raws: Vec<Option<String>> = Vec::new();
+    let shruti_english = match &shruti_engine {
+        Some(engine) => crate::shruti_engine::commands::batch_english_engine(engine).await,
+        None => None,
+    };
 
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
@@ -384,13 +391,17 @@ async fn run_retranscription<R: Runtime>(
 
         // Transcribe this segment
         let mut segment_language: Option<String> = None;
+        let mut segment_engine: Option<String> = None;
+        let mut segment_raw: Option<String> = None;
         let (text, conf) = if use_shruti {
             let engine = shruti_engine.as_ref().unwrap();
-            let (text, lang) = crate::shruti_engine::commands::batch_transcribe(engine, segment.samples.clone(), language.as_deref())
+            let seg = crate::shruti_engine::commands::batch_transcribe(engine, shruti_english.as_ref(), segment.samples.clone(), language.as_deref())
                 .await
                 .map_err(|e| anyhow!("Shruti transcription failed on segment {}: {}", i, e))?;
-            segment_language = lang;
-            (text, 0.9f32)
+            segment_language = seg.language;
+            segment_engine = Some(seg.engine);
+            segment_raw = seg.raw_text;
+            (seg.text, 0.9f32)
         } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
@@ -417,6 +428,8 @@ async fn run_retranscription<R: Runtime>(
             );
             all_transcripts.push((text, segment.start_timestamp_ms, segment.end_timestamp_ms));
             segment_languages.push(segment_language);
+            segment_engines.push(segment_engine);
+            segment_raws.push(segment_raw);
             total_confidence += conf;
         } else {
             debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, processable_count, segment_duration_sec);
@@ -444,9 +457,10 @@ async fn run_retranscription<R: Runtime>(
 
     // Create transcript segments with proper timestamps from VAD
     let mut segments = create_transcript_segments(&all_transcripts);
-    for (segment, lang) in segments.iter_mut().zip(segment_languages.iter()) {
-        segment.engine = Some(engine_name.to_string());
+    for (k, (segment, lang)) in segments.iter_mut().zip(segment_languages.iter()).enumerate() {
+        segment.engine = Some(segment_engines.get(k).cloned().flatten().unwrap_or_else(|| engine_name.to_string()));
         segment.language = lang.clone();
+        segment.raw_text = segment_raws.get(k).cloned().flatten();
     }
 
     // Save to database

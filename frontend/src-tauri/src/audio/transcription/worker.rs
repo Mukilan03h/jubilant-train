@@ -184,6 +184,9 @@ pub struct TranscriptUpdate {
     /// Speaker known at transcription time: "you" for mic segments (FR-4.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker_id: Option<String>,
+    /// The engine's own text when `text` was post-processed (FR-8.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_text: Option<String>,
 }
 
 // NOTE: get_transcript_history and get_recording_meeting_name functions
@@ -256,7 +259,7 @@ pub fn start_transcription_task<R: Runtime>(
                         stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
                     } else {
                         match transcribe_chunk_with_provider(&engine_clone, chunk, &app_clone).await {
-                            Ok((transcript, confidence_opt, is_partial, language)) => {
+                            Ok(ChunkText { text: transcript, confidence: confidence_opt, is_partial, language, engine: segment_engine, raw_text }) => {
                                 if let Some(confidence) = confidence_opt {
                                     stats.confidence_total += confidence as f64;
                                     stats.confidence_count += 1;
@@ -309,10 +312,11 @@ pub fn start_transcription_task<R: Runtime>(
                                         audio_start_time: chunk_timestamp,
                                         audio_end_time: chunk_timestamp + chunk_duration,
                                         duration: chunk_duration,
-                                        engine: Some(engine_id(&engine_clone)),
+                                        engine: Some(segment_engine.unwrap_or_else(|| engine_id(&engine_clone))),
                                         language,
                                         channel: channel.clone(),
                                         speaker_id: speaker_id.clone(),
+                                        raw_text,
                                     };
 
                                     if app_clone.emit("transcript-update", &update).is_ok() {
@@ -436,13 +440,23 @@ pub fn start_transcription_task<R: Runtime>(
     })
 }
 
+/// One transcribed chunk. `engine` and `raw_text` are set by providers that report them per
+/// segment (Shruti: auto routing, FR-3; post-processing, FR-8).
+struct ChunkText {
+    text: String,
+    confidence: Option<f32>,
+    is_partial: bool,
+    language: Option<String>,
+    engine: Option<String>,
+    raw_text: Option<String>,
+}
+
 /// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
-/// Returns: (text, confidence Option, is_partial)
 async fn transcribe_chunk_with_provider<R: Runtime>(
     engine: &TranscriptionEngine,
     chunk: AudioChunk,
     app: &AppHandle<R>,
-) -> std::result::Result<(String, Option<f32>, bool, Option<String>), TranscriptionError> {
+) -> std::result::Result<ChunkText, TranscriptionError> {
     let speech_samples = if chunk.sample_rate != 16000 {
         crate::audio::audio_processing::resample_audio(&chunk.data, chunk.sample_rate, 16000)
     } else {
@@ -463,9 +477,14 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
                 .transcribe_audio_with_confidence(speech_samples, language)
                 .await
             {
-                Ok((text, confidence, is_partial)) => {
-                    Ok((text.trim().to_string(), Some(confidence), is_partial, None))
-                }
+                Ok((text, confidence, is_partial)) => Ok(ChunkText {
+                    text: text.trim().to_string(),
+                    confidence: Some(confidence),
+                    is_partial,
+                    language: None,
+                    engine: None,
+                    raw_text: None,
+                }),
                 Err(error) => {
                     let transcription_error = TranscriptionError::EngineFailed(error.to_string());
                     let _ = app.emit(
@@ -483,7 +502,14 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
         }
         TranscriptionEngine::Parakeet(parakeet_engine) => {
             match parakeet_engine.transcribe_audio(speech_samples).await {
-                Ok(text) => Ok((text.trim().to_string(), None, false, None)),
+                Ok(text) => Ok(ChunkText {
+                    text: text.trim().to_string(),
+                    confidence: None,
+                    is_partial: false,
+                    language: None,
+                    engine: None,
+                    raw_text: None,
+                }),
                 Err(error) => {
                     let transcription_error = TranscriptionError::EngineFailed(error.to_string());
                     let _ = app.emit(
@@ -502,12 +528,14 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
         TranscriptionEngine::Provider(provider) => {
             let language = crate::get_language_preference_internal();
             match provider.transcribe(speech_samples, language).await {
-                Ok(result) => Ok((
-                    result.text.trim().to_string(),
-                    result.confidence,
-                    result.is_partial,
-                    result.language,
-                )),
+                Ok(result) => Ok(ChunkText {
+                    text: result.text.trim().to_string(),
+                    confidence: result.confidence,
+                    is_partial: result.is_partial,
+                    language: result.language,
+                    engine: result.engine,
+                    raw_text: result.raw_text,
+                }),
                 Err(error) => {
                     let _ = app.emit(
                         "transcription-error",

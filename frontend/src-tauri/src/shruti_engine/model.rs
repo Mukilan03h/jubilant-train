@@ -76,11 +76,20 @@ pub struct DecodeOptions {
     pub length_norm: bool,
     pub tok_per_s: f64,
     pub loops: LoopPolicy,
+    /// Engine routing (FR-3.2): when the detected language is `language` with probability at least
+    /// `min_prob`, stop after detection and return no text so another engine can transcribe.
+    pub handoff: Option<Handoff>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handoff {
+    pub language: String,
+    pub min_prob: f32,
 }
 
 impl Default for DecodeOptions {
     fn default() -> Self {
-        Self { language: None, beams: 5, window_s: 30.0, length_norm: true, tok_per_s: 12.0, loops: LoopPolicy::Off }
+        Self { language: None, beams: 5, window_s: 30.0, length_norm: true, tok_per_s: 12.0, loops: LoopPolicy::Off, handoff: None }
     }
 }
 
@@ -90,6 +99,15 @@ pub struct ShrutiOutput {
     /// Language the decoder ran in (detected or forced); `None` for silent input.
     pub language: Option<String>,
     pub tokens: Vec<i64>,
+    /// Probability of `language` against the other language tag; `None` when the language was forced.
+    pub language_prob: Option<f32>,
+    /// True when decoding stopped after detection because of `DecodeOptions::handoff`.
+    pub handed_off: bool,
+}
+
+/// Probability of tag `a` against tag `b` from their logits (two-way softmax).
+pub fn pair_probability(a: f32, b: f32) -> f32 {
+    1.0 / (1.0 + (b - a).exp())
 }
 
 /// One decoder state tensor. `pos` is shared by the batch; every other state has the batch first.
@@ -226,7 +244,7 @@ impl ShrutiModel {
         };
         let peak = audio.iter().fold(0f32, |m, x| m.max(x.abs()));
         if audio.is_empty() || peak < SILENCE_PEAK {
-            return Ok(ShrutiOutput { text: String::new(), language: forced, tokens: vec![] });
+            return Ok(ShrutiOutput { text: String::new(), language: forced, tokens: vec![], language_prob: None, handed_off: false });
         }
 
         let window = (opts.window_s * SAMPLE_RATE as f64) as usize;
@@ -234,17 +252,24 @@ impl ShrutiModel {
         let mut texts = Vec::new();
         let mut tokens = Vec::new();
         let mut language = None;
-        for part in array_split(audio, n) {
-            let out = self.transcribe_window(part, forced.clone(), opts)?;
+        let mut language_prob = None;
+        // Only the first window may hand the segment off; later windows always decode.
+        let later = DecodeOptions { handoff: None, ..opts.clone() };
+        for (i, part) in array_split(audio, n).into_iter().enumerate() {
+            let out = self.transcribe_window(part, forced.clone(), if i == 0 { opts } else { &later })?;
+            if out.handed_off {
+                return Ok(out);
+            }
             if language.is_none() {
                 language = out.language.clone();
+                language_prob = out.language_prob;
             }
             if !out.text.is_empty() {
                 texts.push(out.text);
             }
             tokens.extend(out.tokens);
         }
-        Ok(ShrutiOutput { text: texts.join(" "), language, tokens })
+        Ok(ShrutiOutput { text: texts.join(" "), language, tokens, language_prob, handed_off: false })
     }
 
     fn encode(&mut self, wav: &[f32]) -> Result<ArrayD<f32>, ShrutiError> {
@@ -339,22 +364,34 @@ impl ShrutiModel {
         let state = self.init_state(1);
         let bos = self.cfg.bos;
 
-        let (mut lg, mut st, language) = match forced {
+        let (mut lg, mut st, language, language_prob) = match forced {
             None => {
                 // Detection compares the language-tag logits, so this first step is not masked.
                 let (lg, st) = self.step_with_mask(Array2::from_elem((1, 1), bos), &cross, &state, false)?;
                 let (own, en) = (self.languages.0.clone(), self.languages.1.clone());
+                let (l_own, l_en) = (lg[[0, self.tag(&own) as usize]], lg[[0, self.tag(&en) as usize]]);
                 // Python's max() keeps the first of equal values: the model's own language.
-                let language = if lg[[0, self.tag(&en) as usize]] > lg[[0, self.tag(&own) as usize]] { en } else { own };
+                let (language, prob) = if l_en > l_own { (en, pair_probability(l_en, l_own)) } else { (own, pair_probability(l_own, l_en)) };
+                if let Some(h) = &opts.handoff {
+                    if h.language == language && prob >= h.min_prob {
+                        return Ok(ShrutiOutput {
+                            text: String::new(),
+                            language: Some(language),
+                            tokens: vec![],
+                            language_prob: Some(prob),
+                            handed_off: true,
+                        });
+                    }
+                }
                 let tag = self.tag(&language);
                 let (lg, st) = self.step(Array2::from_elem((1, 1), tag), &cross, &st)?;
-                (lg, st, language)
+                (lg, st, language, Some(prob))
             }
             Some(language) => {
                 let tag = self.tag(&language);
                 let tokens = Array2::from_shape_vec((1, 2), vec![bos, tag])?;
                 let (lg, st) = self.step(tokens, &cross, &state)?;
-                (lg, st, language)
+                (lg, st, language, None)
             }
         };
 
@@ -374,7 +411,7 @@ impl ShrutiModel {
                 st = s;
             }
             let ids = tidy(ids);
-            return Ok(ShrutiOutput { text: self.detok(&ids), language: Some(language), tokens: ids });
+            return Ok(ShrutiOutput { text: self.detok(&ids), language: Some(language), tokens: ids, language_prob, handed_off: false });
         }
 
         let beams = opts.beams;
@@ -461,7 +498,7 @@ impl ShrutiModel {
             }
         }
         let ids = tidy(best.map(|b| b.1.clone()).unwrap_or_default());
-        Ok(ShrutiOutput { text: self.detok(&ids), language: Some(language), tokens: ids })
+        Ok(ShrutiOutput { text: self.detok(&ids), language: Some(language), tokens: ids, language_prob, handed_off: false })
     }
 
     /// SentencePiece pieces to text: a leading ▁ is a space, `<0xNN>` pieces are raw UTF-8 bytes,

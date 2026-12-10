@@ -177,6 +177,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         language: (t as any).language,
         channel: (t as any).channel,
         speaker_id: (t as any).speaker_id,
+        raw_text: (t as any).raw_text,
       }));
 
       // 6. Save to backend database using existing save utilities

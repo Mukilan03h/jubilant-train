@@ -45,6 +45,10 @@ pub struct TranscriptResult {
     pub is_partial: bool,
     /// Language the engine decoded in, when it reports one (Shruti: "ta" or "en").
     pub language: Option<String>,
+    /// Engine that wrote this segment when it differs per segment (Shruti auto routing, FR-3).
+    pub engine: Option<String>,
+    /// The engine's own text when `text` was post-processed (FR-8.3).
+    pub raw_text: Option<String>,
 }
 
 /// Trait for transcription providers (Whisper, Parakeet, future providers)

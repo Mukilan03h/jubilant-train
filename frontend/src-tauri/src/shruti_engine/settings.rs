@@ -17,11 +17,28 @@ pub struct ShrutiSettings {
     /// Names and product terms for this workspace (FR-1.7). Shruti has no hotword input, so these
     /// are passed to the summary prompt as correct spellings instead.
     pub keywords: Vec<String>,
+    /// Auto routing (FR-3): "off" (Shruti for everything), "parakeet" or "whisper" for segments
+    /// Shruti detects as English. Off by default until it is shown to lower WER (PRD Phase 5).
+    pub english_engine: String,
+    /// Model of the English engine; empty uses that engine's default.
+    pub english_model: String,
+    /// How sure Shruti's language detection must be before a segment leaves Shruti (FR-3.2).
+    pub route_min_prob: f32,
 }
+
+pub const ROUTE_MIN_PROB_DEFAULT: f32 = 0.9;
 
 impl Default for ShrutiSettings {
     fn default() -> Self {
-        Self { language_mode: "auto".into(), beams: 5, loops: "off".into(), keywords: vec![] }
+        Self {
+            language_mode: "auto".into(),
+            beams: 5,
+            loops: "off".into(),
+            keywords: vec![],
+            english_engine: "off".into(),
+            english_model: String::new(),
+            route_min_prob: ROUTE_MIN_PROB_DEFAULT,
+        }
     }
 }
 
@@ -58,7 +75,18 @@ impl ShrutiSettings {
             .filter(|k| !k.is_empty() && k.chars().count() <= 64 && seen.insert(k.to_lowercase()))
             .take(200)
             .collect();
+        self.english_engine = self.english_engine.trim().to_lowercase();
+        if !matches!(self.english_engine.as_str(), "parakeet" | "whisper") {
+            self.english_engine = "off".into();
+        }
+        self.english_model = self.english_model.trim().chars().take(128).collect();
+        self.route_min_prob = if self.route_min_prob.is_finite() { self.route_min_prob.clamp(0.5, 0.999) } else { ROUTE_MIN_PROB_DEFAULT };
         self
+    }
+
+    /// True when segments may leave Shruti: routing on and the language detected per segment.
+    pub fn routes(&self) -> bool {
+        self.english_engine != "off" && self.language_mode == "auto"
     }
 
     pub fn decode_options(&self) -> DecodeOptions {
@@ -83,12 +111,20 @@ mod tests {
             beams: 0,
             loops: "weird".into(),
             keywords: vec![" Priya ".into(), "priya".into(), "".into(), "Meetily".into()],
+            english_engine: "Bogus".into(),
+            english_model: " m ".into(),
+            route_min_prob: 2.0,
         }
         .sanitised();
         assert_eq!(s.language_mode, "en");
         assert_eq!(s.beams, 1);
         assert_eq!(s.loops, "off");
         assert_eq!(s.keywords, vec!["Priya", "Meetily"]);
+        assert_eq!((s.english_engine.as_str(), s.english_model.as_str(), s.route_min_prob), ("off", "m", 0.999));
+        assert!(!s.routes());
+        let on = ShrutiSettings { english_engine: "parakeet".into(), ..Default::default() }.sanitised();
+        assert!(on.routes());
+        assert!(!ShrutiSettings { language_mode: "ta".into(), ..on }.sanitised().routes());
         s.save(dir.path()).unwrap();
         assert_eq!(ShrutiSettings::load(dir.path()), s);
         assert_eq!(s.decode_options().language.as_deref(), Some("en"));

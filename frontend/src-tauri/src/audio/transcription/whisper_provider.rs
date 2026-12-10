@@ -34,6 +34,8 @@ impl TranscriptionProvider for WhisperProvider {
                 confidence: Some(confidence),
                 is_partial,
                 language: None,
+                engine: None,
+                raw_text: None,
             }),
             Err(e) => Err(TranscriptionError::EngineFailed(e.to_string())),
         }

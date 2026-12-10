@@ -16,6 +16,7 @@ import {
 import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Textarea } from './ui/textarea';
+import { ShrutiRoutingSettings, TranscriptCleanupSettings } from './ShrutiExtrasSettings';
 
 interface ShrutiModelManagerProps {
   selectedModel?: string;
@@ -24,7 +25,9 @@ interface ShrutiModelManagerProps {
   autoSave?: boolean;
 }
 
-const DEFAULT_SETTINGS: ShrutiSettings = { languageMode: 'auto', beams: 5, loops: 'cut', keywords: [] };
+const DEFAULT_SETTINGS: ShrutiSettings = {
+  languageMode: 'auto', beams: 5, loops: 'cut', keywords: [], englishEngine: 'off', englishModel: '', routeMinProb: 0.9,
+};
 
 /**
  * Shruti (Tamil / English / Tamil-English) model manager: download, cancel, delete and select
@@ -353,6 +356,9 @@ export function ShrutiModelManager({ selectedModel, onModelSelect, className = '
           />
           <p className="text-xs text-gray-500 mt-1">Used to spell names correctly in summaries.</p>
         </div>
+
+        <ShrutiRoutingSettings settings={settings} onChange={saveSettings} />
+        <TranscriptCleanupSettings />
 
         <button className="text-xs text-blue-600 hover:underline" onClick={() => ShrutiAPI.openModelsFolder()}>
           Open models folder
