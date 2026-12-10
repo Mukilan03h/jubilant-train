@@ -92,5 +92,8 @@ Frontend: speaker chips with colours and filter in `VirtualizedTranscriptView.ts
 
 ## Evaluation
 
-`scripts/eval.py`: WER/CER per engine (Python reference and the app's Rust CLI), DER and
-speaker-attributed accuracy against RTTM, real-time factor and peak RAM; writes `eval/results.md`.
+`scripts/eval.py` scores what the app produced: it reads meetings from the app's SQLite database and
+compares them with reference transcripts and RTTM files listed in a manifest. It reports WER/CER, DER
+(0.25 s collar, optimal mapping), speaker-attributed word accuracy and the diarization real-time factor,
+and writes a Markdown table plus JSON. `--self-test` checks the metrics. Peak RAM is not recorded by the
+app and must be measured with an OS tool. The real-meeting test set from the PRD does not exist yet.
