@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Switch } from '@/components/ui/switch';
+import { SpeakerIdentificationSettings } from '@/components/SpeakerIdentificationSettings';
 import { FolderOpen } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
@@ -258,6 +259,9 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           disabled={saving || isRecording}
         />
       </div>
+
+      {/* Fork (FR-5, FR-10.3): post-meeting speaker identification */}
+      <SpeakerIdentificationSettings />
 
       {/* Recording Notification Toggle */}
       <div className="flex items-center justify-between p-4 border rounded-lg">

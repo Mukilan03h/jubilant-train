@@ -5,6 +5,16 @@ import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { ExportFormat, MeetingDiarization, MeetingSpeaker, formatTranscript } from '@/lib/speakers';
+
+async function fetchSpeakers(meetingId: string): Promise<MeetingSpeaker[]> {
+  try {
+    const d = await invokeTauri<MeetingDiarization>('diarization_get_meeting', { meetingId });
+    return d.speakers;
+  } catch {
+    return [];
+  }
+}
 
 interface UseCopyOperationsProps {
   meeting: any;
@@ -72,23 +82,12 @@ export function useCopyOperations({
 
     console.log(`✅ Copying ${allTranscripts.length} transcripts to clipboard`);
 
-    // Format timestamps as recording-relative [MM:SS] instead of wall-clock time
-    const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-      if (seconds === undefined) {
-        // For old transcripts without audio_start_time, use wall-clock time
-        return fallbackTimestamp;
-      }
-      const totalSecs = Math.floor(seconds);
-      const mins = Math.floor(totalSecs / 60);
-      const secs = totalSecs % 60;
-      return `[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
-    };
-
+    // Fork (FR-10.5): speaker names per paragraph when the meeting has them; otherwise the
+    // upstream one-line-per-segment format.
+    const speakers = await fetchSpeakers(meeting.id);
     const header = `# Transcript of the Meeting: ${meeting.id} - ${meetingTitle ?? meeting.title}\n\n`;
     const date = `## Date: ${new Date(meeting.created_at).toLocaleDateString()}\n\n`;
-    const fullTranscript = allTranscripts
-      .map(t => `${formatTime(t.audio_start_time, t.timestamp)} ${t.text}  `)
-      .join('\n');
+    const fullTranscript = formatTranscript(allTranscripts, speakers, { format: 'md' });
 
     await navigator.clipboard.writeText(header + date + fullTranscript);
     toast.success("Transcript copied to clipboard");
@@ -194,8 +193,35 @@ export function useCopyOperations({
     }
   }, [aiSummary, meetingTitle, meeting, blockNoteSummaryRef]);
 
+  // Fork (FR-10.5): save the transcript with speaker names and timestamps as .md or .txt.
+  const handleExportTranscript = useCallback(async (format: ExportFormat) => {
+    const allTranscripts = await fetchAllTranscripts(meeting.id);
+    if (!allTranscripts.length) {
+      toast.error('No transcript available to export');
+      return;
+    }
+    const speakers = await fetchSpeakers(meeting.id);
+    const title = meetingTitle ?? meeting.title ?? 'Meeting';
+    const contents = formatTranscript(allTranscripts, speakers, {
+      format,
+      title,
+      date: new Date(meeting.created_at).toLocaleDateString(),
+    });
+    const safeName = title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'transcript';
+    try {
+      const saved = await invokeTauri<string | null>('export_transcript_file', {
+        defaultName: `${safeName}.${format}`,
+        contents,
+      });
+      if (saved) toast.success('Transcript exported', { description: saved });
+    } catch (error) {
+      toast.error('Export failed', { description: String(error) });
+    }
+  }, [meeting, meetingTitle, fetchAllTranscripts]);
+
   return {
     handleCopyTranscript,
     handleCopySummary,
+    handleExportTranscript,
   };
 }

@@ -675,6 +675,8 @@ pub fn run() {
 
             // Set Shruti models directory (models load lazily on first use)
             shruti_engine::commands::set_models_directory(&_app.handle());
+            // Speaker identification models (downloaded only on request)
+            diarization::commands::set_models_directory(&_app.handle());
 
             // Initialize Parakeet engine on startup
             tauri::async_runtime::spawn(async {
@@ -810,6 +812,17 @@ pub fn run() {
             shruti_engine::commands::open_shruti_models_folder,
             shruti_engine::commands::shruti_get_settings,
             shruti_engine::commands::shruti_save_settings,
+            // Speaker identification commands (FR-5, FR-10.3)
+            diarization::commands::diarization_get_models_status,
+            diarization::commands::diarization_download_models,
+            diarization::commands::diarization_cancel_models_download,
+            diarization::commands::diarization_delete_models,
+            diarization::commands::diarization_get_settings,
+            diarization::commands::diarization_save_settings,
+            diarization::commands::diarization_start,
+            diarization::commands::diarization_cancel,
+            diarization::commands::diarization_get_meeting,
+            diarization::commands::export_transcript_file,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

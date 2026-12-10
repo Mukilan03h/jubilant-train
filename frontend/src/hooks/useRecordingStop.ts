@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -295,6 +296,14 @@ export function useRecordingStop(
 
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();
+
+          // Fork (FR-5.1): identify speakers in the background. The backend skips quietly when the
+          // feature is off, the models are not downloaded or no audio was saved.
+          invoke<{ status: string; reason?: string | null }>('diarization_start', { meetingId, automatic: true })
+            .then(r => {
+              if (r.status !== 'started') console.log('Speaker identification skipped:', r.reason);
+            })
+            .catch(error => console.warn('Speaker identification did not start:', error));
 
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');

@@ -129,11 +129,11 @@ clip; 18 % of reference frames are near-silent. Confusion is the comparable numb
 speakrs cannot meet the "60 minutes in under 3 minutes on CPU" requirement on this class of
 machine. **Decision:** the default `Diarizer` is an ORT implementation of the
 segmentation → embedding → clustering pipeline (the sherpa-onnx recipe) on the `ort` runtime;
-speakrs (Apache-2.0, so the licence question is closed) stays available behind the
-`diarization-speakrs` Cargo feature for machines with CoreML/CUDA. Neither needs Python.
+speakrs (Apache-2.0) is **not** shipped: it adds a second inference stack and is too slow on CPU.
+The `Diarizer` trait leaves room to add it later for machines with CoreML/CUDA. Nothing needs Python.
 
 Model licences: pyannote segmentation-3.0 (MIT, CNRS); 3D-Speaker CAM++ VoxCeleb (Apache-2.0).
-The speakrs models (pyannote community-1) are CC-BY-4.0 and need credit if that feature ships.
+The speakrs models (pyannote community-1) are CC-BY-4.0 and would need credit if speakrs is ever added.
 
 Embedding similarity on FLEURS clips: same speaker 0.68–0.91 cosine, different speakers ≤ 0.59,
 which supports the 0.75 starting threshold of FR-7.3.
@@ -157,3 +157,27 @@ which supports the 0.75 starting threshold of FR-7.3.
   the input timeline), header rewritten every second so a crash leaves a valid file. Written only when audio
   saving is on. Input for Phase 3 diarization.
 * Re-transcription and import read the mixed file, so they stay on the upstream path (no channels).
+
+## Diarization as built (Phase 3)
+
+* Module `src/diarization/`: `fbank` (Kaldi-compatible 80-bin fbank, checked against kaldi-native-fbank),
+  `ort_diarizer` (segmentation 10 s windows / 2.5 s step, CAM++ embedding per local speaker, frame-level
+  reconstruction), `clustering` (average-linkage cosine, NN-chain; cut at distance 0.6 or at the speaker
+  count the user gives; checked against scipy), `alignment` (transcript segment -> speaker by overlap, nearest
+  turn within 1 s, "shared" when the runner-up covers >= 30 %), `store`, `service` (one job at a time,
+  progress/complete/error events, cancellable), `commands`.
+* Models (`<app models>/diarization/`): downloaded only from Settings, pinned to Hugging Face revisions with
+  size and SHA-256 checks (see `models.rs`). Same files as measured above.
+* Input audio: `system_audio.wav` when the meeting has system-channel segments (mic segments keep "You");
+  otherwise the mixed recording, and every segment is diarized. Mic-only meetings therefore still get
+  speakers.
+* Runs automatically after a recording is saved and after re-transcription, when enabled in Settings and the
+  models are present; otherwise it is skipped silently. Uses all cores (max 8), or one fewer while another
+  recording is running.
+* Storage: results go to the additive migration's `meeting_speakers` table plus `transcripts.speaker_id`;
+  a `diarization_runs` row records status so an interrupted run shows as failed, not stuck.
+* Measured (release build, 4 vCPU, 4 threads, synthetic FLEURS meetings): 10 min / 3 speakers 0.80 %
+  confusion in 17 s; 10 min / 4 speakers 1.54 % in 19 s; 60 min / 4 speakers 2.03 % in 113 s
+  (requirement: < 180 s). Not yet measured on real meeting recordings.
+* Export (FR-10.5): Markdown or plain text through a native save dialog; copy uses the same formatter.
+  With no speakers, copy output is byte-identical to upstream.

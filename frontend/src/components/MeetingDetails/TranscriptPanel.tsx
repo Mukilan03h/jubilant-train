@@ -4,13 +4,17 @@ import { Transcript, TranscriptSegmentData } from '@/types';
 import { TranscriptView } from '@/components/TranscriptView';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
-import { useMemo } from 'react';
+import { SpeakerBar } from './SpeakerBar';
+import { useMeetingDiarization } from '@/hooks/useMeetingDiarization';
+import { speakerColour, speakerLabel } from '@/lib/speakers';
+import { useCallback, useMemo, useState } from 'react';
 
 interface TranscriptPanelProps {
   transcripts: Transcript[];
   customPrompt: string;
   onPromptChange: (value: string) => void;
   onCopyTranscript: () => void;
+  onExportTranscript?: (format: 'md' | 'txt') => void;
   onOpenMeetingFolder: () => Promise<void>;
   isRecording: boolean;
   disableAutoScroll?: boolean;
@@ -35,6 +39,7 @@ export function TranscriptPanel({
   customPrompt,
   onPromptChange,
   onCopyTranscript,
+  onExportTranscript,
   onOpenMeetingFolder,
   isRecording,
   disableAutoScroll = false,
@@ -61,8 +66,39 @@ export function TranscriptPanel({
       endTime: t.audio_end_time,
       text: t.text,
       confidence: t.confidence,
+      speakerId: t.speaker_id,
     }));
   }, [transcripts, usePagination, segments]);
+
+  // Fork (FR-10.4): speaker chips, filter and "Identify speakers".
+  const diarization = useMeetingDiarization(isRecording ? undefined : meetingId, onRefetchTranscripts);
+  const [hiddenSpeakers, setHiddenSpeakers] = useState<Set<string>>(new Set());
+  const toggleSpeaker = useCallback((id: string) => {
+    setHiddenSpeakers(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const displaySegments = useMemo(() => {
+    if (!convertedSegments.some(s => s.speakerId)) return convertedSegments;
+    let previous: string | undefined;
+    return convertedSegments
+      .filter(s => !s.speakerId || !hiddenSpeakers.has(s.speakerId))
+      .map(s => {
+        const showSpeaker = !!s.speakerId && s.speakerId !== previous;
+        previous = s.speakerId;
+        return {
+          ...s,
+          speakerLabel: speakerLabel(s.speakerId, diarization.speakers) ?? undefined,
+          speakerColour: speakerColour(s.speakerId),
+          showSpeaker,
+        };
+      });
+  }, [convertedSegments, hiddenSpeakers, diarization.speakers]);
+  const showSpeakerBar =
+    !isRecording && !!meetingId && convertedSegments.length > 0;
 
   return (
     <div className="flex h-full min-w-0 w-full bg-white flex-col relative @container">
@@ -71,6 +107,7 @@ export function TranscriptPanel({
         <TranscriptButtonGroup
           transcriptCount={usePagination ? (totalCount ?? convertedSegments.length) : (transcripts?.length || 0)}
           onCopyTranscript={onCopyTranscript}
+          onExportTranscript={onExportTranscript}
           onOpenMeetingFolder={onOpenMeetingFolder}
           meetingId={meetingId}
           meetingFolderPath={meetingFolderPath}
@@ -78,10 +115,25 @@ export function TranscriptPanel({
         />
       </div>
 
+      {showSpeakerBar && (
+        <SpeakerBar
+          speakers={diarization.speakers}
+          hidden={hiddenSpeakers}
+          onToggle={toggleSpeaker}
+          onShowAll={() => setHiddenSpeakers(new Set())}
+          running={diarization.running}
+          percent={diarization.percent}
+          error={diarization.error}
+          hasRun={!!diarization.run}
+          onStart={diarization.start}
+          onCancel={diarization.cancel}
+        />
+      )}
+
       {/* Transcript content - use virtualized view for better performance */}
       <div className="flex-1 overflow-hidden pb-4">
         <VirtualizedTranscriptView
-          segments={convertedSegments}
+          segments={displaySegments}
           isRecording={isRecording}
           isPaused={false}
           isProcessing={false}

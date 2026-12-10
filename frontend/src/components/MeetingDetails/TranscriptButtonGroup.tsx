@@ -3,7 +3,9 @@
 import { useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Copy, FolderOpen, RefreshCw } from 'lucide-react';
+import { Copy, Download, FolderOpen, RefreshCw } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import Analytics from '@/lib/analytics';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -12,6 +14,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 interface TranscriptButtonGroupProps {
   transcriptCount: number;
   onCopyTranscript: () => void;
+  onExportTranscript?: (format: 'md' | 'txt') => void;
   onOpenMeetingFolder: () => Promise<void>;
   meetingId?: string;
   meetingFolderPath?: string | null;
@@ -22,6 +25,7 @@ interface TranscriptButtonGroupProps {
 export function TranscriptButtonGroup({
   transcriptCount,
   onCopyTranscript,
+  onExportTranscript,
   onOpenMeetingFolder,
   meetingId,
   meetingFolderPath,
@@ -35,7 +39,13 @@ export function TranscriptButtonGroup({
     if (onRefetchTranscripts) {
       await onRefetchTranscripts();
     }
-  }, [onRefetchTranscripts]);
+    // Fork (FR-5): new transcript rows have no speaker labels; identify speakers again.
+    if (meetingId) {
+      invoke('diarization_start', { meetingId, automatic: true }).catch(error =>
+        console.warn('Speaker identification did not start after retranscription:', error),
+      );
+    }
+  }, [onRefetchTranscripts, meetingId]);
 
   return (
     <div className="flex items-center justify-center w-full gap-2">
@@ -54,6 +64,27 @@ export function TranscriptButtonGroup({
           <Copy />
           <span className="hidden @[22rem]:inline">Copy</span>
         </Button>
+
+        {onExportTranscript && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                className="px-2 @[22rem]:px-3"
+                disabled={transcriptCount === 0}
+                title="Export transcript with speakers and timestamps"
+              >
+                <Download />
+                <span className="hidden @[22rem]:inline">Export</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onClick={() => onExportTranscript('md')}>Markdown (.md)</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onExportTranscript('txt')}>Plain text (.txt)</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
 
         <Button
           size="sm"

@@ -71,6 +71,8 @@ const TranscriptSegment = memo(function TranscriptSegment({
     confidence,
     isStreaming,
     showConfidence,
+    speakerLabel,
+    speakerColour,
 }: {
     id: string;
     timestamp: number;
@@ -78,11 +80,20 @@ const TranscriptSegment = memo(function TranscriptSegment({
     confidence?: number;
     isStreaming: boolean;
     showConfidence: boolean;
+    speakerLabel?: string;
+    speakerColour?: string;
 }) {
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
 
     return (
         <div id={`segment-${id}`} className="mb-3">
+            {speakerLabel && (
+                <div className="ml-[58px] mb-1">
+                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${speakerColour ?? ''}`}>
+                        {speakerLabel}
+                    </span>
+                </div>
+            )}
             <div className="flex items-start gap-2">
                 <Tooltip>
                     <TooltipTrigger>
@@ -296,6 +307,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        speakerLabel={segment.showSpeaker ? segment.speakerLabel : undefined}
+                                        speakerColour={segment.speakerColour}
                                     />
                                 </div>
                             );
@@ -352,6 +365,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        speakerLabel={segment.showSpeaker ? segment.speakerLabel : undefined}
+                                        speakerColour={segment.speakerColour}
                                     />
                                 </motion.div>
                             );

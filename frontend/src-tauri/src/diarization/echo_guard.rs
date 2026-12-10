@@ -133,7 +133,7 @@ fn normalise(text: &str) -> String {
 }
 
 fn is_unicode_punctuation(c: char) -> bool {
-    matches!(c, '\u{2010}'..='\u{2027}' | '\u{3000}'..='\u{303F}' | '।' | '॥' | '…' | '«' | '»' | '¿' | '¡')
+    matches!(c, '\u{2010}'..='\u{2027}' | '\u{3000}'..='\u{303F}' | '।' | '॥' | '«' | '»' | '¿' | '¡')
 }
 
 /// 1 - Levenshtein distance / longer length, on characters.

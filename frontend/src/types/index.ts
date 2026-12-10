@@ -20,7 +20,7 @@ export interface Transcript {
   engine?: string;          // "whisper" | "parakeet" | "shruti"
   language?: string;        // language detected by the engine, e.g. "ta" or "en"
   channel?: string;         // "mic" | "system" when channels are transcribed separately
-  speaker_id?: string;      // "you" for the mic channel; "spk_N" after diarization
+  speaker_id?: string;      // "you" for the mic channel; "S1", "S2", ... after diarization
 }
 
 export interface TranscriptUpdate {
@@ -39,7 +39,7 @@ export interface TranscriptUpdate {
   engine?: string;          // "whisper" | "parakeet" | "shruti"
   language?: string;        // language detected by the engine, e.g. "ta" or "en"
   channel?: string;         // "mic" | "system" when channels are transcribed separately
-  speaker_id?: string;      // "you" for the mic channel; "spk_N" after diarization
+  speaker_id?: string;      // "you" for the mic channel; "S1", "S2", ... after diarization
 }
 
 export interface Block {
@@ -151,4 +151,10 @@ export interface TranscriptSegmentData {
   endTime?: number; // audio_end_time in seconds
   text: string;
   confidence?: number;
+  // Fork (FR-10.4): set when the meeting has speaker labels.
+  speakerId?: string;
+  speakerLabel?: string;
+  speakerColour?: string;
+  /** First segment of a speaker's paragraph: show the chip (FR-6.3). */
+  showSpeaker?: boolean;
 }
