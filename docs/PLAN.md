@@ -1,0 +1,91 @@
+# Implementation plan
+
+Files each phase touches. New modules carry the work; existing files get thin hooks so upstream
+Meetily merges stay small. FR IDs refer to `docs/PRD.md`. Paths under `frontend/src-tauri/`
+unless they start with `frontend/src/`.
+
+## Phase 1: Shruti engine (FR-1, FR-2, FR-10.1–10.2)
+
+New:
+* `src/shruti_engine/catalog.rs` + `shruti_models.json` (embedded default, overridable by
+  `<models>/shruti/catalog.json`): languages, variants (`4bit` → `onnx/`, `int8` → `onnx-int8/`),
+  pinned Hugging Face revision, file sizes and SHA-256 (FR-1.4, FR-1.6).
+* `src/shruti_engine/download.rs`: resumable, cancellable download with SHA-256 check into
+  `<models>/shruti/<lang>/<variant>/`, progress events `shruti-model-download-progress|complete|error`.
+  Reused by diarization models.
+* `src/shruti_engine/model.rs`: `ShrutiModel` — three `ort` sessions, `encode`, `step`,
+  `transcribe(samples, ShrutiOptions) -> ShrutiOutput {text, language, tokens}`; greedy and 5-beam
+  search, 30 s windows, loop cut option, detokeniser. Line-by-line port of `shruti_onnx` 0.2.0.
+* `src/shruti_engine/engine.rs`: `ShrutiEngine` (load/unload/current model/discover/delete),
+  `default_variant()` (int8 under 8 GB RAM, FR-1.5).
+* `src/shruti_engine/commands.rs`: `shruti_*` Tauri commands mirroring `parakeet_*`.
+* `src/audio/transcription/shruti_provider.rs`: `ShrutiProvider: TranscriptionProvider`.
+* `frontend/src/components/ShrutiModelManager.tsx`, `frontend/src/lib/shruti.ts`.
+
+Hooks:
+* `src/audio/transcription/{mod.rs,engine.rs}`: `"shruti"` arm in validation and init.
+* `src/audio/transcription/provider.rs`: `TranscriptResult.language`.
+* `src/audio/transcription/worker.rs`: put `engine`, `language` on `TranscriptUpdate`.
+* `src/audio/retranscription.rs`, `src/audio/import.rs`, `src/audio/common.rs`: Shruti branch.
+* `src/lib.rs`: module, command registration, models directory.
+* `frontend/src/components/TranscriptSettings.tsx`: engine option and manager.
+* `migrations/20261210000000_speaker_diarization.sql` (all additive columns/tables up front).
+* `src/database/models.rs`, `src/database/repositories/transcript.rs`, `src/api/api.rs`: persist
+  `channel`, `engine`, `language`, `raw_text`.
+
+Check: Rust output identical to the Python `shruti-onnx` reference on FLEURS Tamil clips
+(`src/shruti_engine/tests` with `SHRUTI_TEST_MODEL_DIR`), plus the eval script WER comparison.
+
+## Phase 2: Channel split (FR-4)
+
+New:
+* `src/audio/channel_split.rs`: `ChannelVad` (one `ContinuousVadProcessor` per role),
+  `SystemTrackWriter` (48 kHz → 16 kHz decimator + crash-safe streaming WAV writer).
+* `src/diarization/echo_guard.rs`: pure `is_echo(mic, system)` + `filter_echoes` (FR-4.3).
+
+Hooks:
+* `src/audio/pipeline.rs` `emit_mixed_window` / `flush_remaining_audio`: when split is enabled,
+  feed `(mic, system)` to `ChannelVad` and tag chunks; the mixed window still goes to the saver.
+* `src/audio/recording_saver.rs`: open/finalise `system_audio.wav` in the meeting folder.
+* `src/audio/recording_preferences.rs`: `separate_channels` (default on); off = upstream behaviour.
+* `src/audio/transcription/worker.rs`: `channel` + `speaker: "You"` for mic segments; echo guard
+  over a short window of recent system segments.
+* `frontend/src/types/index.ts`, `TranscriptContext.tsx`: carry the new fields to `api_save_transcript`.
+
+## Phase 3: Diarization and alignment (FR-5, FR-6, FR-10.3–10.5)
+
+New `src/diarization/`:
+* `mod.rs` — `Diarizer` trait: `diarize(&[f32], &DiarizeOptions, &Progress) -> DiarizationOutput
+  { turns: Vec<SpeakerTurn{start_ms,end_ms,speaker_id}>, speakers: Vec<SpeakerProfile{embedding}> }`.
+* `fbank.rs` — Kaldi-compatible 80-bin log-mel filterbank (verified against `kaldi-native-fbank`).
+* `ort_diarizer.rs` — pyannote segmentation-3.0 + CAM++ embeddings + agglomerative clustering;
+  `speakrs_diarizer.rs` behind feature `diarization-speakrs`.
+* `clustering.rs` — average-linkage cosine clustering, speaker-count hint, tiny-cluster merge (FR-5.4).
+* `alignment.rs` — pure `align(segments, turns) -> labelled segments` + paragraph merge (FR-6).
+* `models.rs` — diarization model catalog on the shared downloader.
+* `service.rs` — post-meeting job: load `system_audio.wav`, run, align, write DB, progress
+  `diarization-progress`, cancel, failure leaves the transcript untouched (NFR reliability).
+* `commands.rs` — `diarization_start|cancel|status`, model download commands.
+
+Frontend: speaker chips with colours and filter in `VirtualizedTranscriptView.tsx`/`TranscriptView.tsx`;
+"Identify speakers after meeting" toggle and speaker-count hint; export with names and timestamps.
+
+## Phase 4: Speaker naming, memory, summaries (FR-7, FR-9)
+
+* `src/diarization/speaker_memory.rs`: cosine matching with threshold (pure, tested), repository
+  for `speakers` / `meeting_speakers`.
+* Commands `speakers_rename`, `speakers_list_saved`, `speakers_delete_saved`, `speakers_confirm_suggestion`.
+* `frontend/src/hooks/meeting-details/useSummaryGeneration.ts`: `Name: text` lines;
+  `src/summary/processor.rs`: owner instruction for action items; regenerate prompt after rename.
+* Settings page for saved voices.
+
+## Phase 5: Polish (FR-3, FR-8)
+
+* `src/postprocess/`: English punctuation/casing model hook and spoken-number → digit conversion,
+  stored in `transcripts.transcript` while `raw_text` keeps Shruti's output.
+* Auto routing (FR-3), off by default.
+
+## Evaluation
+
+`scripts/eval.py`: WER/CER per engine (Python reference and the app's Rust CLI), DER and
+speaker-attributed accuracy against RTTM, real-time factor and peak RAM; writes `eval/results.md`.
