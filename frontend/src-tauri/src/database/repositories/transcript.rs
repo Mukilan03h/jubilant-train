@@ -6,6 +6,39 @@ use uuid::Uuid;
 
 pub struct TranscriptsRepository;
 
+/// Inserts one transcript row. The single place that writes `transcripts`, used by live save,
+/// re-transcription and import so new columns are written everywhere.
+pub(crate) async fn insert_segment<'e, E>(
+    executor: E,
+    id: &str,
+    meeting_id: &str,
+    segment: &TranscriptSegment,
+) -> Result<(), SqlxError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration,
+                                  channel, speaker_id, engine, language, raw_text)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(meeting_id)
+    .bind(&segment.text)
+    .bind(&segment.timestamp)
+    .bind(segment.audio_start_time)
+    .bind(segment.audio_end_time)
+    .bind(segment.duration)
+    .bind(&segment.channel)
+    .bind(&segment.speaker_id)
+    .bind(&segment.engine)
+    .bind(&segment.language)
+    .bind(&segment.raw_text)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 impl TranscriptsRepository {
     /// Saves a new meeting and its associated transcript segments.
     /// This function uses a transaction to ensure that either both the meeting
@@ -46,19 +79,7 @@ impl TranscriptsRepository {
         // 2. Save each transcript segment with audio timing fields
         for segment in transcripts {
             let transcript_id = format!("transcript-{}", Uuid::new_v4());
-            let result = sqlx::query(
-                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)"
-            )
-            .bind(&transcript_id)
-            .bind(&meeting_id)
-            .bind(&segment.text)
-            .bind(&segment.timestamp)
-            .bind(segment.audio_start_time)
-            .bind(segment.audio_end_time)
-            .bind(segment.duration)
-            .execute(&mut *transaction)
-            .await;
+            let result = insert_segment(&mut *transaction, &transcript_id, &meeting_id, segment).await;
 
             if let Err(e) = result {
                 error!("Failed to save transcript segment for meeting {}", meeting_id);

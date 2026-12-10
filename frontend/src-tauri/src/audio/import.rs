@@ -267,6 +267,7 @@ pub async fn start_import<R: Runtime>(
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
+    let use_shruti = provider.as_deref() == Some(crate::shruti_engine::commands::PROVIDER_ID);
     let result = run_import(
         app.clone(),
         source_path,
@@ -278,7 +279,11 @@ pub async fn start_import<R: Runtime>(
     .await;
 
     // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(use_parakeet).await;
+    if use_shruti {
+        crate::shruti_engine::commands::unload_after_batch().await;
+    } else {
+        super::common::unload_engine_after_batch(use_parakeet).await;
+    }
 
     // Guard will automatically clear flag on drop
     // No need for manual: IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
@@ -331,6 +336,7 @@ async fn run_import<R: Runtime>(
 
     // Determine which provider to use (default to whisper)
     let use_parakeet = provider.as_deref() == Some("parakeet");
+    let use_shruti = provider.as_deref() == Some(crate::shruti_engine::commands::PROVIDER_ID);
 
     emit_progress(&app, "copying", 5, "Creating meeting folder...");
 
@@ -509,7 +515,7 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "transcribing", 30, "Loading transcription engine...");
 
     // Initialize the appropriate engine
-    let whisper_engine = if !use_parakeet && total_segments > 0 {
+    let whisper_engine = if !use_parakeet && !use_shruti && total_segments > 0 {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -519,6 +525,14 @@ async fn run_import<R: Runtime>(
     } else {
         None
     };
+
+    let shruti_engine = if use_shruti && total_segments > 0 {
+        Some(crate::shruti_engine::commands::batch_engine(&app, model.as_deref()).await.map_err(|e| anyhow!(e))?)
+    } else {
+        None
+    };
+    let engine_name = if use_shruti { "shruti" } else if use_parakeet { "parakeet" } else { "whisper" };
+    let mut segment_languages: Vec<Option<String>> = Vec::new();
 
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
@@ -580,7 +594,15 @@ async fn run_import<R: Runtime>(
         }
 
         // Transcribe
-        let (text, conf) = if use_parakeet {
+        let mut segment_language: Option<String> = None;
+        let (text, conf) = if use_shruti {
+            let engine = shruti_engine.as_ref().unwrap();
+            let (text, lang) = crate::shruti_engine::commands::batch_transcribe(engine, segment.samples.clone(), language.as_deref())
+                .await
+                .map_err(|e| anyhow!("Shruti transcription failed on segment {}: {}", i, e))?;
+            segment_language = lang;
+            (text, 0.9f32)
+        } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
                 .transcribe_audio(segment.samples.clone())
@@ -604,6 +626,7 @@ async fn run_import<R: Runtime>(
                 if trimmed.len() > 80 { let mut end = 80; while !trimmed.is_char_boundary(end) { end -= 1; } &trimmed[..end] } else { trimmed }
             );
             all_transcripts.push((text, segment.start_timestamp_ms, segment.end_timestamp_ms));
+            segment_languages.push(segment_language);
             total_confidence += conf;
         } else {
             debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, processable_count, segment_duration_sec);
@@ -631,7 +654,11 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "saving", 85, "Creating meeting...");
 
     // Create transcript segments
-    let segments = create_transcript_segments(&all_transcripts);
+    let mut segments = create_transcript_segments(&all_transcripts);
+    for (segment, lang) in segments.iter_mut().zip(segment_languages.iter()) {
+        segment.engine = Some(engine_name.to_string());
+        segment.language = lang.clone();
+    }
 
     // Save to database
     let app_state = app
@@ -719,18 +746,7 @@ async fn create_meeting_with_transcripts(
 
     // Insert transcripts
     for segment in segments {
-        sqlx::query(
-            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&segment.id)
-        .bind(&meeting_id)
-        .bind(&segment.text)
-        .bind(&segment.timestamp)
-        .bind(segment.audio_start_time)
-        .bind(segment.audio_end_time)
-        .bind(segment.duration)
-        .execute(&mut *tx)
+        crate::database::repositories::transcript::insert_segment(&mut *tx, &segment.id, &meeting_id, segment)
         .await
         .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
     }
@@ -1182,6 +1198,7 @@ mod tests {
                 audio_start_time: Some(0.0),
                 audio_end_time: Some(1.5),
                 duration: Some(1.5),
+                ..Default::default()
             },
             TranscriptSegment {
                 id: "t-2".to_string(),
@@ -1190,6 +1207,7 @@ mod tests {
                 audio_start_time: Some(2.0),
                 audio_end_time: Some(3.5),
                 duration: Some(1.5),
+                ..Default::default()
             },
         ];
 

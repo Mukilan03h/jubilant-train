@@ -22,6 +22,19 @@ describe('transcription model readiness', () => {
     });
   });
 
+  test('uses Shruti commands when Shruti is the configured provider', () => {
+    expect(getProviderCommands('shruti')).toEqual({
+      initialize: 'shruti_init',
+      hasAvailableModels: 'shruti_has_available_models',
+      getAvailableModels: 'shruti_get_available_models',
+    });
+  });
+
+  test('recognizes Shruti downloads reported as a flag', () => {
+    expect(hasDownloadingModel([{ downloading: false }])).toBeFalse();
+    expect(hasDownloadingModel([{ downloading: true }])).toBeTrue();
+  });
+
   test('does not silently treat an unsupported provider as Parakeet', () => {
     expect(getProviderCommands('deepgram')).toBeNull();
   });

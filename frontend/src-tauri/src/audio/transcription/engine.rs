@@ -135,10 +135,23 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                 }
             }
         }
+        crate::shruti_engine::commands::PROVIDER_ID => {
+            info!("🔍 Validating Shruti model...");
+            match crate::shruti_engine::commands::shruti_validate_model_ready_with_config(app).await {
+                Ok(model_name) => {
+                    info!("✅ Shruti model validation successful: {} is ready", model_name);
+                    Ok(())
+                }
+                Err(e) => {
+                    warn!("❌ Shruti model validation failed: {}", e);
+                    Err(e)
+                }
+            }
+        }
         other => {
             warn!("❌ Unsupported transcription provider for local recording: {}", other);
             Err(format!(
-                "Provider '{}' is not supported for local transcription. Please select 'localWhisper' or 'parakeet'.",
+                "Provider '{}' is not supported for local transcription. Please select 'localWhisper', 'parakeet' or 'shruti'.",
                 other
             ))
         }
@@ -211,6 +224,16 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
                     Err("Parakeet engine not initialized. This should not happen after validation.".to_string())
                 }
             }
+        }
+        crate::shruti_engine::commands::PROVIDER_ID => {
+            info!("Initializing Shruti transcription engine");
+            let engine = crate::shruti_engine::commands::engine()?;
+            if !engine.is_loaded().await {
+                crate::shruti_engine::commands::shruti_validate_model_ready_with_config(app).await?;
+            }
+            Ok(TranscriptionEngine::Provider(Arc::new(
+                super::shruti_provider::ShrutiProvider::new(engine),
+            )))
         }
         "localWhisper" | _ => {
             info!("🎤 Initializing Whisper transcription engine");

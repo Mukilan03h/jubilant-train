@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "repository": "udgamlabs/Shruti-ONNX",
+  "revision": "77a3b4cdb7e3c80e7ba4dc814853c8474788df97",
+  "baseUrl": "https://huggingface.co/udgamlabs/Shruti-ONNX/resolve/77a3b4cdb7e3c80e7ba4dc814853c8474788df97",
+  "license": "Apache-2.0 (Udgam Labs, based on Cactus Whistle). Keep the NOTICE file.",
+  "languages": [
+    {
+      "code": "ta",
+      "name": "Tamil",
+      "displayName": "Shruti (Tamil + English)",
+      "variants": {
+        "4bit": {
+          "dir": "ta/onnx",
+          "approxRamMb": 1000,
+          "files": [
+            { "path": "frontend.onnx", "bytes": 911143, "sha256": "0457d948c74b62e12b5d652d275269331092e13b22a2cdf64d2773c639a2b276" },
+            { "path": "encoder.onnx", "bytes": 10604825, "sha256": "71b016a554116e6166fe9874530e4b486fb36cb695e386d8fa4c5665f8524530" },
+            { "path": "decoder.onnx", "bytes": 20671922, "sha256": "abab0a54cc8d970a579121af2110a4cf18d38d7870ea2ead6fe6436dbf05f2d2" },
+            { "path": "shruti.json", "bytes": 104093, "sha256": "99f210c854c494645ba391ada707bac652faab2dcaf800e3a60f821dc4982cd8" }
+          ]
+        },
+        "int8": {
+          "dir": "ta/onnx-int8",
+          "approxRamMb": 120,
+          "files": [
+            { "path": "frontend.onnx", "bytes": 911143, "sha256": "0457d948c74b62e12b5d652d275269331092e13b22a2cdf64d2773c639a2b276" },
+            { "path": "encoder.onnx", "bytes": 19633861, "sha256": "4bb092c908b5b924d0c709616c77c3961d0a50baa19993b8380b182193618e16" },
+            { "path": "decoder.onnx", "bytes": 32846775, "sha256": "89b9ee9bdaa449d97584741ef151f18ceedc958b2e18bcc79496097234b02647" },
+            { "path": "shruti.json", "bytes": 104093, "sha256": "99f210c854c494645ba391ada707bac652faab2dcaf800e3a60f821dc4982cd8" }
+          ]
+        }
+      }
+    }
+  ]
+}

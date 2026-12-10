@@ -142,6 +142,11 @@ export function About() {
                 <p className="text-xs text-gray-400">
                     Built by Zackriya Solutions
                 </p>
+                <p className="text-[10px] text-gray-400 mt-1">
+                    Tamil/English speech recognition uses Shruti by Udgam Labs (Apache-2.0, based on Cactus Whistle).
+                    Speaker separation uses pyannote segmentation-3.0 (MIT) and 3D-Speaker CAM++ (Apache-2.0).
+                    See THIRD_PARTY_MODELS.md.
+                </p>
             </div>
             <AnalyticsConsentSwitch />
 

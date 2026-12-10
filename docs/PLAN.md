@@ -10,8 +10,9 @@ New:
 * `src/shruti_engine/catalog.rs` + `shruti_models.json` (embedded default, overridable by
   `<models>/shruti/catalog.json`): languages, variants (`4bit` → `onnx/`, `int8` → `onnx-int8/`),
   pinned Hugging Face revision, file sizes and SHA-256 (FR-1.4, FR-1.6).
-* `src/shruti_engine/download.rs`: resumable, cancellable download with SHA-256 check into
-  `<models>/shruti/<lang>/<variant>/`, progress events `shruti-model-download-progress|complete|error`.
+* `src/model_fetch/mod.rs` (shared with diarization): resumable, cancellable download with SHA-256 check;
+  `shruti_engine/engine.rs` stores models in `<models>/shruti/<lang>/<variant>/` and emits
+  `shruti-model-download-progress|complete|error`.
   Reused by diarization models.
 * `src/shruti_engine/model.rs`: `ShrutiModel` — three `ort` sessions, `encode`, `step`,
   `transcribe(samples, ShrutiOptions) -> ShrutiOutput {text, language, tokens}`; greedy and 5-beam

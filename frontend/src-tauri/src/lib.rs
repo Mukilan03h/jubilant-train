@@ -51,6 +51,8 @@ pub mod anthropic;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod model_fetch;
+pub mod shruti_engine;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -670,6 +672,9 @@ pub fn run() {
             // Set Parakeet models directory
             parakeet_engine::commands::set_models_directory(&_app.handle());
 
+            // Set Shruti models directory (models load lazily on first use)
+            shruti_engine::commands::set_models_directory(&_app.handle());
+
             // Initialize Parakeet engine on startup
             tauri::async_runtime::spawn(async {
                 if let Err(e) = parakeet_engine::commands::parakeet_init().await {
@@ -789,6 +794,21 @@ pub fn run() {
             parakeet_engine::commands::parakeet_cancel_download,
             parakeet_engine::commands::parakeet_delete_corrupted_model,
             parakeet_engine::commands::open_parakeet_models_folder,
+            // Shruti engine commands (FR-1, FR-10)
+            shruti_engine::commands::shruti_init,
+            shruti_engine::commands::shruti_get_available_models,
+            shruti_engine::commands::shruti_has_available_models,
+            shruti_engine::commands::shruti_get_current_model,
+            shruti_engine::commands::shruti_is_model_loaded,
+            shruti_engine::commands::shruti_load_model,
+            shruti_engine::commands::shruti_unload_model,
+            shruti_engine::commands::shruti_download_model,
+            shruti_engine::commands::shruti_cancel_download,
+            shruti_engine::commands::shruti_delete_model,
+            shruti_engine::commands::shruti_get_models_directory,
+            shruti_engine::commands::open_shruti_models_folder,
+            shruti_engine::commands::shruti_get_settings,
+            shruti_engine::commands::shruti_save_settings,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

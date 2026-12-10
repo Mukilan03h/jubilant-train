@@ -103,10 +103,15 @@ pub async fn start_retranscription<R: Runtime>(
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
+    let use_shruti = provider.as_deref() == Some(crate::shruti_engine::commands::PROVIDER_ID);
     let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider).await;
 
     // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(use_parakeet).await;
+    if use_shruti {
+        crate::shruti_engine::commands::unload_after_batch().await;
+    } else {
+        super::common::unload_engine_after_batch(use_parakeet).await;
+    }
 
     // Guard will automatically clear flag on drop
     // No need for manual: RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
@@ -183,6 +188,7 @@ async fn run_retranscription<R: Runtime>(
 
     // Determine which provider to use (default to whisper)
     let use_parakeet = provider.as_deref() == Some("parakeet");
+    let use_shruti = provider.as_deref() == Some(crate::shruti_engine::commands::PROVIDER_ID);
 
     info!(
         "Starting retranscription for meeting {} with language {:?}, model {:?}, provider {:?}",
@@ -300,7 +306,7 @@ async fn run_retranscription<R: Runtime>(
     emit_progress(&app, &meeting_id, "transcribing", 25, "Loading transcription engine...");
 
     // Initialize the appropriate engine once (not per-segment)
-    let whisper_engine = if !use_parakeet {
+    let whisper_engine = if !use_parakeet && !use_shruti {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -310,6 +316,14 @@ async fn run_retranscription<R: Runtime>(
     } else {
         None
     };
+
+    let shruti_engine = if use_shruti {
+        Some(crate::shruti_engine::commands::batch_engine(&app, model.as_deref()).await.map_err(|e| anyhow!(e))?)
+    } else {
+        None
+    };
+    let engine_name = if use_shruti { "shruti" } else if use_parakeet { "parakeet" } else { "whisper" };
+    let mut segment_languages: Vec<Option<String>> = Vec::new();
 
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
@@ -369,7 +383,15 @@ async fn run_retranscription<R: Runtime>(
         }
 
         // Transcribe this segment
-        let (text, conf) = if use_parakeet {
+        let mut segment_language: Option<String> = None;
+        let (text, conf) = if use_shruti {
+            let engine = shruti_engine.as_ref().unwrap();
+            let (text, lang) = crate::shruti_engine::commands::batch_transcribe(engine, segment.samples.clone(), language.as_deref())
+                .await
+                .map_err(|e| anyhow!("Shruti transcription failed on segment {}: {}", i, e))?;
+            segment_language = lang;
+            (text, 0.9f32)
+        } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
                 .transcribe_audio(segment.samples.clone())
@@ -394,6 +416,7 @@ async fn run_retranscription<R: Runtime>(
                 if trimmed.len() > 80 { let mut end = 80; while !trimmed.is_char_boundary(end) { end -= 1; } &trimmed[..end] } else { trimmed }
             );
             all_transcripts.push((text, segment.start_timestamp_ms, segment.end_timestamp_ms));
+            segment_languages.push(segment_language);
             total_confidence += conf;
         } else {
             debug!("Segment {}/{}: {:.1}s — empty transcription", i + 1, processable_count, segment_duration_sec);
@@ -420,7 +443,11 @@ async fn run_retranscription<R: Runtime>(
     emit_progress(&app, &meeting_id, "saving", 80, "Saving transcripts...");
 
     // Create transcript segments with proper timestamps from VAD
-    let segments = create_transcript_segments(&all_transcripts);
+    let mut segments = create_transcript_segments(&all_transcripts);
+    for (segment, lang) in segments.iter_mut().zip(segment_languages.iter()) {
+        segment.engine = Some(engine_name.to_string());
+        segment.language = lang.clone();
+    }
 
     // Save to database
     let app_state = app
@@ -441,18 +468,7 @@ async fn run_retranscription<R: Runtime>(
         .map_err(|e| anyhow!("Failed to delete existing transcripts: {}", e))?;
 
     for segment in &segments {
-        sqlx::query(
-            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-             VALUES (?, ?, ?, ?, ?, ?, ?)"
-        )
-        .bind(&segment.id)
-        .bind(&meeting_id)
-        .bind(&segment.text)
-        .bind(&segment.timestamp)
-        .bind(segment.audio_start_time)
-        .bind(segment.audio_end_time)
-        .bind(segment.duration)
-        .execute(&mut *tx)
+        crate::database::repositories::transcript::insert_segment(&mut *tx, &segment.id, &meeting_id, segment)
         .await
         .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
     }

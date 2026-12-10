@@ -315,6 +315,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             audio_start_time: update.audio_start_time,
             audio_end_time: update.audio_end_time,
             duration: update.duration,
+            engine: update.engine,
+            language: update.language,
+            channel: update.channel,
+            speaker_id: update.speaker_id,
           };
 
           // Add to buffer
@@ -383,6 +387,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             audio_start_time: segment.audio_start_time,
             audio_end_time: segment.audio_end_time,
             duration: segment.duration,
+            engine: segment.engine,
+            language: segment.language,
+            channel: segment.channel,
+            speaker_id: segment.speaker_id,
           }));
 
           setTranscripts(formattedTranscripts);
@@ -424,6 +432,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       audio_start_time: update.audio_start_time,
       audio_end_time: update.audio_end_time,
       duration: update.duration,
+      engine: update.engine,
+      language: update.language,
+      channel: update.channel,
+      speaker_id: update.speaker_id,
     };
 
     setTranscripts(prev => {

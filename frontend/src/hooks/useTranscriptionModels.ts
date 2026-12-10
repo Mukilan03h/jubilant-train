@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { ShrutiModelInfo, VARIANT_LABELS } from '@/lib/shruti';
 
 export interface RawModelInfo {
   name: string;
@@ -8,7 +9,7 @@ export interface RawModelInfo {
 }
 
 export interface ModelOption {
-  provider: 'whisper' | 'parakeet';
+  provider: 'whisper' | 'parakeet' | 'shruti';
   name: string;
   displayName: string;
   size_mb: number;
@@ -77,6 +78,22 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
       console.error('Failed to fetch Parakeet models:', err);
     }
 
+    // Fetch Shruti models (Tamil / English / code-mixed)
+    try {
+      const shrutiModels = await invoke<ShrutiModelInfo[]>('shruti_get_available_models');
+      const availableShruti = shrutiModels
+        .filter((m) => m.state.state === 'available')
+        .map((m) => ({
+          provider: 'shruti' as const,
+          name: m.id,
+          displayName: `🗣️ Shruti: ${m.languageName} ${VARIANT_LABELS[m.variant]?.label ?? m.variant}`,
+          size_mb: m.sizeMb,
+        }));
+      allModels.push(...availableShruti);
+    } catch (err) {
+      console.error('Failed to fetch Shruti models:', err);
+    }
+
     setAvailableModels(allModels);
 
     // Set default model based on user's saved configuration
@@ -88,7 +105,8 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
     const configuredMatch = allModels.find(
       (m) =>
         (configuredProvider === 'localWhisper' && m.provider === 'whisper' && m.name === configuredModel) ||
-        (configuredProvider === 'parakeet' && m.provider === 'parakeet' && m.name === configuredModel)
+        (configuredProvider === 'parakeet' && m.provider === 'parakeet' && m.name === configuredModel) ||
+        (configuredProvider === 'shruti' && m.provider === 'shruti' && m.name === configuredModel)
     );
 
     // Only set default model if user hasn't manually selected one

@@ -35,6 +35,17 @@ pub struct Transcript {
     pub audio_start_time: Option<f64>,
     pub audio_end_time: Option<f64>,
     pub duration: Option<f64>,
+    // Shruti / diarization fork (migration 20261210000000)
+    #[sqlx(default)]
+    pub channel: Option<String>,
+    #[sqlx(default)]
+    pub speaker_id: Option<String>,
+    #[sqlx(default)]
+    pub engine: Option<String>,
+    #[sqlx(default)]
+    pub language: Option<String>,
+    #[sqlx(default)]
+    pub raw_text: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]

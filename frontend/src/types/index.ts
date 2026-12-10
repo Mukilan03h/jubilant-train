@@ -16,6 +16,11 @@ export interface Transcript {
   audio_start_time?: number; // Seconds from recording start (e.g., 125.3)
   audio_end_time?: number;   // Seconds from recording start (e.g., 128.6)
   duration?: number;          // Segment duration in seconds (e.g., 3.3)
+  // Fork additions (FR-1.8, FR-4.2, FR-6): all optional, absent for upstream engines
+  engine?: string;          // "whisper" | "parakeet" | "shruti"
+  language?: string;        // language detected by the engine, e.g. "ta" or "en"
+  channel?: string;         // "mic" | "system" when channels are transcribed separately
+  speaker_id?: string;      // "you" for the mic channel; "spk_N" after diarization
 }
 
 export interface TranscriptUpdate {
@@ -30,6 +35,11 @@ export interface TranscriptUpdate {
   audio_start_time: number; // Seconds from recording start
   audio_end_time: number;   // Seconds from recording start
   duration: number;          // Segment duration in seconds
+  // Fork additions (FR-1.8, FR-4.2, FR-6): all optional, absent for upstream engines
+  engine?: string;          // "whisper" | "parakeet" | "shruti"
+  language?: string;        // language detected by the engine, e.g. "ta" or "en"
+  channel?: string;         // "mic" | "system" when channels are transcribed separately
+  speaker_id?: string;      // "you" for the mic channel; "spk_N" after diarization
 }
 
 export interface Block {
