@@ -200,3 +200,31 @@ which supports the 0.75 starting threshold of FR-7.3.
 * After a rename or a confirmed suggestion, a meeting with a summary offers "Regenerate summary" (FR-9.3).
 * Not verified: suggestion quality on real meetings (the 0.75 threshold comes from FLEURS clips) and
   owner extraction quality, which depends on the summary model.
+
+## Linux audio check
+
+* Recording on Linux captures both roles through PulseAudio (or PipeWire's PulseAudio service) in
+  `audio/stream.rs`: the microphone from its source, system audio from the selected output's `.monitor`
+  source, 48 kHz. This path is implemented upstream and is what recordings use.
+* The message "System audio capture not yet implemented for this platform" came from an older helper
+  (`capture/system.rs`, command `start_system_audio_capture_command`) that the UI never calls. It now uses
+  the same PulseAudio monitor capture on Linux. It still reports "not implemented" on Windows, where recording
+  captures system audio through `audio/stream.rs` instead.
+* The audio-level meter (`simple_level_monitor.rs`) emits simulated levels on every platform; its "Test Mic"
+  button is commented out in `DeviceSelection.tsx`, so users never see it. Left as upstream.
+* Verified on a PulseAudio 16 test server with virtual devices (two null sinks with the same description, a
+  remapped virtual microphone), speech playing on both:
+  - the five `pulse_linux` tests that need a sound server (list, default sink among duplicates, closeout,
+    capture) pass;
+  - `capture::system::linux_tests::captures_the_default_output_monitor` passes;
+  - `channel_split::linux_recording_tests` opens the app's real recording streams for a microphone and a system
+    device and receives both roles separately at 48 kHz with sound. On these virtual devices the server delivers
+    about 4 s of audio in 6 s; PulseAudio's own `parec` gets exactly the same amounts, so the shortfall is the
+    test server's, not Meetily's.
+  Setup used:
+  `pactl load-module module-null-sink sink_name=meetily_test_a sink_properties=device.description=TestSpeakers`
+  (and `meetily_test_b`, set as default), `module-null-sink sink_name=micfeed` +
+  `module-remap-source source_name=virtual_mic master=micfeed.monitor`, then `paplay` into `micfeed` and
+  `meetily_test_b`, and
+  `LINUX_CAPTURE_TEST_MIC=virtual_mic LINUX_CAPTURE_TEST_SYSTEM=meetily_test_b cargo test -- --ignored`.
+* Not verified: real hardware, PipeWire itself, Bluetooth headsets, and a full recording in the desktop app.

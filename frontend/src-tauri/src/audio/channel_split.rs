@@ -446,3 +446,74 @@ mod tests {
         assert!(SystemTrackWriter::create(dir.path(), 44_100).is_err());
     }
 }
+
+/// End-to-end Linux capture through the app's real recording streams (PulseAudio/PipeWire), as used when
+/// both a microphone and a system device are recorded. Needs a sound server with two devices and audio playing
+/// on both, set up as in docs/ARCHITECTURE_NOTES.md ("Linux audio check"):
+/// `LINUX_CAPTURE_TEST_MIC=<source name> LINUX_CAPTURE_TEST_SYSTEM=<sink name> cargo test -- --ignored linux_recording`
+#[cfg(all(test, target_os = "linux"))]
+mod linux_recording_tests {
+    use crate::audio::devices::configuration::{AudioDevice, DeviceType as Role};
+    use crate::audio::recording_state::{DeviceType, RecordingState};
+    use crate::audio::stream::AudioStreamManager;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    #[ignore]
+    async fn linux_recording_delivers_mic_and_system_separately() {
+        let (Ok(mic), Ok(system)) = (std::env::var("LINUX_CAPTURE_TEST_MIC"), std::env::var("LINUX_CAPTURE_TEST_SYSTEM")) else {
+            eprintln!("skipping: LINUX_CAPTURE_TEST_MIC / LINUX_CAPTURE_TEST_SYSTEM not set");
+            return;
+        };
+        let state = RecordingState::new();
+        state.start_recording().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.set_audio_sender(tx);
+        let mut manager = AudioStreamManager::new(state.clone());
+        manager
+            .start_streams(Some(Arc::new(AudioDevice::new(mic, Role::Input))), Some(Arc::new(AudioDevice::new(system, Role::Output))), None)
+            .await
+            .expect("both streams start");
+
+        let opened = tokio::time::Instant::now();
+        let mut stats = [(0usize, 0f64, 0u32); 2]; // samples, energy, sample rate
+        let mut first = [None::<std::time::Duration>; 2];
+        let mut take = |chunk: crate::audio::recording_state::AudioChunk, first: &mut [Option<std::time::Duration>; 2]| {
+            let i = if chunk.device_type == DeviceType::Microphone { 0 } else { 1 };
+            first[i].get_or_insert(opened.elapsed());
+            stats[i].0 += chunk.data.len();
+            stats[i].1 += chunk.data.iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
+            stats[i].2 = chunk.sample_rate;
+        };
+        let deadline = opened + std::time::Duration::from_secs(6);
+        while let Ok(Some(chunk)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+            take(chunk, &mut first);
+        }
+        manager.stop_streams().await.unwrap();
+        let open_for = opened.elapsed().as_secs_f64();
+        // Audio still in flight when the streams stopped (closeout flushes it).
+        while let Ok(Some(chunk)) = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await {
+            take(chunk, &mut first);
+        }
+        state.stop_recording();
+
+        for (i, name) in ["microphone", "system"].iter().enumerate() {
+            let (n, energy, rate) = stats[i];
+            let secs = n as f64 / rate.max(1) as f64;
+            eprintln!(
+                "{name}: first audio after {:?}, {secs:.2} s of audio for {open_for:.2} s open, rms {:.4}",
+                first[i],
+                (energy / n.max(1) as f64).sqrt()
+            );
+        }
+        for (i, name) in ["microphone", "system"].iter().enumerate() {
+            let (n, energy, rate) = stats[i];
+            assert_eq!(rate, 48000, "{name}: sample rate");
+            let secs = n as f64 / rate as f64;
+            // Virtual devices may deliver less than real time (on the test container `parec` itself gets ~4 s in 6 s
+            // from null sinks), so only require a substantial amount; the app adds no loss of its own.
+            assert!(secs > 0.5 * open_for, "{name}: {secs:.2} s of audio for {open_for:.2} s open");
+            assert!(energy / n as f64 > 1e-6, "{name}: expected sound");
+        }
+    }
+}

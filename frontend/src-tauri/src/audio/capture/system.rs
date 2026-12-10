@@ -103,9 +103,16 @@ impl SystemAudioCapture {
             })
         }
 
-        #[cfg(not(target_os = "macos"))]
+        // Fork: Linux uses the same PulseAudio/PipeWire monitor capture as recording (audio/stream.rs),
+        // on the server's default output, downmixed to mono at 48 kHz.
+        #[cfg(target_os = "linux")]
         {
-            // For non-macOS platforms, you would implement WASAPI/ALSA loopback here
+            start_linux_monitor_capture()
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            // Recording on Windows captures system audio through audio/stream.rs; this helper is macOS/Linux only.
             anyhow::bail!("System audio capture not yet implemented for this platform")
         }
     }
@@ -123,6 +130,44 @@ impl SystemAudioCapture {
             Err(_) => false,
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn start_linux_monitor_capture() -> Result<SystemAudioStream> {
+    use super::pulse_linux::{default_sink, PulseCapture};
+    use std::sync::atomic::Ordering;
+
+    let sink = default_sink()?.ok_or_else(|| anyhow::anyhow!("No audio output device found to capture from"))?;
+    let capture = PulseCapture::new_system(&sink.monitor_source_name)?;
+    let channels = capture.channels().max(1) as usize;
+    let sample_rate = capture.sample_rate();
+    let stop = capture.stop_handle();
+    let (tx, rx) = futures_channel::mpsc::unbounded::<Vec<f32>>();
+    let (drop_tx, drop_rx) = std::sync::mpsc::channel::<()>();
+
+    let capture_stop = stop.clone();
+    std::thread::Builder::new().name("system-audio-monitor".into()).spawn(move || {
+        let result = capture.run(|samples| {
+            let mono: Vec<f32> = samples.chunks(channels).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
+            if tx.unbounded_send(mono).is_err() {
+                capture_stop.store(true, Ordering::Release);
+            }
+        });
+        if let Err(e) = result {
+            log::error!("System audio monitor capture failed: {}", e);
+        }
+    })?;
+    // Stop the capture when the stream is dropped (or its sender goes away).
+    std::thread::Builder::new().name("system-audio-monitor-stop".into()).spawn(move || {
+        let _ = drop_rx.recv();
+        stop.store(true, Ordering::Release);
+    })?;
+
+    Ok(SystemAudioStream {
+        drop_tx,
+        sample_rate,
+        receiver: Box::pin(rx.map(futures_util::stream::iter).flatten()),
+    })
 }
 
 pub struct SystemAudioStream {
@@ -163,4 +208,29 @@ pub fn list_system_audio_devices() -> Result<Vec<String>> {
 
 pub fn check_system_audio_permissions() -> bool {
     SystemAudioCapture::check_system_audio_permissions()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+
+    /// Needs a PulseAudio/PipeWire server with audio playing on the default output.
+    #[tokio::test]
+    #[ignore]
+    async fn captures_the_default_output_monitor() {
+        let mut stream = start_system_audio_capture().await.expect("capture starts");
+        assert_eq!(stream.sample_rate(), 48000);
+        let mut n = 0usize;
+        let mut energy = 0f64;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while n < 48000 && std::time::Instant::now() < deadline {
+            if let Ok(Some(v)) = tokio::time::timeout(std::time::Duration::from_millis(500), stream.next()).await {
+                n += 1;
+                energy += (v as f64) * (v as f64);
+            }
+        }
+        assert!(n >= 48000, "got {} samples", n);
+        assert!(energy / n as f64 > 1e-6, "expected sound from the playing output");
+        drop(stream);
+    }
 }
