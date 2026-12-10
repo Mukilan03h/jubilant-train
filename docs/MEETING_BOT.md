@@ -41,9 +41,37 @@ Meetily (Tauri)                         bot service (Node.js, same or LAN machin
   `RTCPeerConnection`, collects every incoming audio track, and mixes them in an AudioContext at 16 kHz. An
   AudioWorklet posts PCM blocks to Node through a Playwright binding. The bot's own microphone is Chromium's
   fake device, muted, and is never recorded.
+- On Linux the bot's Chromium is started without access to the desktop sound server (`PULSE_SERVER` points
+  nowhere), so Web Audio runs on Chromium's own clock. With a virtual PulseAudio sink the recording came out
+  about 20 % short; this also keeps bots off the owner's speakers. Audio output itself stays on, because
+  Google Meet refuses a browser with no audio output ("You can't join this video call").
 - Joining depends on each site's pages (buttons such as "Ask to join", "Continue on this browser",
   "Join now"). These are matched by visible text and ARIA labels, kept in one file per platform. If a step
   fails, the service saves a screenshot to the job folder.
+
+## Meetily side (FR-11.5, FR-11.6)
+
+`frontend/src-tauri/src/meeting_bot/`:
+
+- `settings.rs`: address (default `http://127.0.0.1:8787`), token and "import automatically" in
+  `<app data>/meeting_bot/settings.json` (owner-only on Unix). The token never goes to the UI, which only
+  learns whether one is available. With no saved token and a loopback address, Meetily reads the bot's own
+  `~/.meetily-bot/token`.
+- `client.rs`: HTTP client with no redirects and timeouts; job ids are checked before use; downloads go to a
+  `.part` file and are checked for a WAV header and full length before use.
+- `importer.rs`: every 30 s, if automatic import is on, Meetily is not recording and no other import runs,
+  it imports the oldest finished recording through `audio::import::start_import` with the selected local
+  engine (Whisper, Parakeet or Shruti; a cloud provider falls back to local Whisper), deletes the download,
+  starts speaker identification (`diarization_start`, automatic) and emits `meeting-bot-imported`.
+  Results are kept in `imported.json`; a failing recording is retried at most 3 times, then waits for the
+  Import button. One import runs at a time.
+- Commands: `meeting_bot_get_settings`, `meeting_bot_save_settings`, `meeting_bot_test_connection`,
+  `meeting_bot_list_jobs`, `meeting_bot_create_job`, `meeting_bot_stop_job`, `meeting_bot_delete_job`,
+  `meeting_bot_import_job`.
+
+UI: **Meeting Bot** in the sidebar (`/meeting-bot`): connection settings, a form for link, title and start
+time, and the list of bots with Cancel/Stop, Import, Open and Delete. The list refreshes every 10 s while the
+page is open, and not while Meetily records. The meetings list refreshes after a background import.
 
 ## Known limits
 

@@ -84,6 +84,12 @@ Frontend: speaker chips with colours and filter in `VirtualizedTranscriptView.ts
   after a rename.
 * Settings: saved voices under "Identify Speakers After Meeting".
 
+## Meeting bot (FR-11)
+
+* `bot/`: local bot service for Google Meet and Teams (FR-11.1-11.4, 11.7, 11.8), see docs/MEETING_BOT.md.
+* `src/meeting_bot/` and the Meeting Bot page: schedule, list, stop bots; import finished recordings and
+  identify speakers (FR-11.5, FR-11.6).
+
 ## Phase 5: Polish (FR-3, FR-8)
 
 * `src/postprocess/`: English punctuation/casing model hook and spoken-number → digit conversion,

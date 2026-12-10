@@ -22,7 +22,8 @@ pnpm start
 ```
 
 The service listens on `http://127.0.0.1:8787` and prints an access token. In Meetily, open
-**Settings → Meeting Bot**, enter the address and token. Then add meetings from the **Meeting Bot** page.
+**Meeting Bot** in the sidebar. On the same machine Meetily finds the token by itself; otherwise enter the
+address and token there. Then add meetings on that page.
 
 Options (flag or environment variable):
 

@@ -54,6 +54,7 @@ pub mod parakeet_engine;
 pub mod model_fetch;
 pub mod shruti_engine;
 pub mod diarization;
+pub mod meeting_bot;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -629,6 +630,9 @@ pub fn run() {
             };
             log::info!("Application setup complete");
 
+            // Import finished meeting-bot recordings (idle until a bot service is set up)
+            meeting_bot::importer::spawn(_app.handle().clone());
+
             // Initialize system tray
             if let Err(e) = tray::create_tray(_app.handle()) {
                 log::error!("Failed to create system tray: {}", e);
@@ -820,6 +824,14 @@ pub fn run() {
             diarization::commands::diarization_get_settings,
             diarization::commands::diarization_save_settings,
             diarization::commands::diarization_start,
+            meeting_bot::commands::meeting_bot_get_settings,
+            meeting_bot::commands::meeting_bot_save_settings,
+            meeting_bot::commands::meeting_bot_test_connection,
+            meeting_bot::commands::meeting_bot_list_jobs,
+            meeting_bot::commands::meeting_bot_create_job,
+            meeting_bot::commands::meeting_bot_stop_job,
+            meeting_bot::commands::meeting_bot_delete_job,
+            meeting_bot::commands::meeting_bot_import_job,
             diarization::commands::diarization_cancel,
             diarization::commands::diarization_get_meeting,
             diarization::commands::export_transcript_file,
