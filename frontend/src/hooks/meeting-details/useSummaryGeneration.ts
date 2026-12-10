@@ -18,6 +18,7 @@ import {
   readCachedDetectedSummaryLanguage,
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
+import { MeetingDiarization, summaryTranscript } from '@/lib/speakers';
 
 async function resolveSummaryLanguage(
   meetingId: string,
@@ -52,6 +53,24 @@ async function resolveSummaryLanguage(
     console.warn('Failed to detect transcript summary language:', err);
     return null;
   }
+}
+
+/** Upstream's summary payload, unchanged: "[MM:SS] text" lines. */
+function buildUnlabelledPayload(allTranscripts: Transcript[]) {
+  const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
+    if (seconds === undefined) {
+      return fallbackTimestamp;
+    }
+    const totalSecs = Math.floor(seconds);
+    return `[${Math.floor(totalSecs / 60).toString().padStart(2, '0')}:${(totalSecs % 60).toString().padStart(2, '0')}]`;
+  };
+
+  return {
+    transcriptText: allTranscripts
+      .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${transcript.text}`)
+      .join('\n'),
+    transcriptTexts: allTranscripts.map((transcript) => transcript.text),
+  };
 }
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
@@ -309,11 +328,13 @@ export function useSummaryGeneration({
     transcriptTexts,
     customPrompt = '',
     isRegeneration = false,
+    speakerLabelled = false,
   }: {
     transcriptText: string;
     transcriptTexts?: string[];
     customPrompt?: string;
     isRegeneration?: boolean;
+    speakerLabelled?: boolean;
   }) => {
     const previousAttempt = trackedAttemptRef.current;
     if (previousAttempt && !previousAttempt.finished) {
@@ -371,6 +392,7 @@ export function useSummaryGeneration({
         customPrompt,
         templateId: selectedTemplate,
         summaryLanguage,
+        speakerLabelled,
       });
       const processId = result.process_id;
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id) return;
@@ -433,22 +455,23 @@ export function useSummaryGeneration({
     }
   }, []);
 
-  const buildSummaryTranscriptPayload = useCallback((allTranscripts: Transcript[]) => {
-    const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-      if (seconds === undefined) {
-        return fallbackTimestamp;
+  // Fork (FR-9.1): when the meeting has speakers, the summary model gets "[MM:SS] Name: text" lines.
+  const buildSummaryTranscriptPayload = useCallback(async (allTranscripts: Transcript[]) => {
+    if (allTranscripts.some((t) => t.speaker_id)) {
+      const speakers = await invokeTauri<MeetingDiarization>('diarization_get_meeting', { meetingId: meeting.id })
+        .then((d) => d.speakers)
+        .catch(() => []);
+      const labelled = summaryTranscript(allTranscripts, speakers);
+      if (labelled) {
+        return {
+          transcriptText: labelled,
+          transcriptTexts: allTranscripts.map((transcript) => transcript.text),
+          speakerLabelled: true,
+        };
       }
-      const totalSecs = Math.floor(seconds);
-      return `[${Math.floor(totalSecs / 60).toString().padStart(2, '0')}:${(totalSecs % 60).toString().padStart(2, '0')}]`;
-    };
-
-    return {
-      transcriptText: allTranscripts
-        .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${transcript.text}`)
-        .join('\n'),
-      transcriptTexts: allTranscripts.map((transcript) => transcript.text),
-    };
-  }, []);
+    }
+    return buildUnlabelledPayload(allTranscripts);
+  }, [meeting.id]);
 
   const showPreflightError = useCallback((message: string) => {
     setSummaryError(message);
@@ -500,7 +523,7 @@ export function useSummaryGeneration({
     }
 
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts),
+      ...(await buildSummaryTranscriptPayload(allTranscripts)),
       customPrompt,
     });
   }, [
@@ -525,7 +548,7 @@ export function useSummaryGeneration({
     }
 
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts),
+      ...(await buildSummaryTranscriptPayload(allTranscripts)),
       isRegeneration: true
     });
   }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);

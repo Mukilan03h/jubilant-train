@@ -214,6 +214,19 @@ fn translation_system_prompt(target_language: &str) -> String {
     )
 }
 
+/// Fork (FR-9.1, FR-9.2): added to the prompts only when the transcript carries speaker names
+/// (`[MM:SS] Name: text`), so summaries of unlabelled transcripts are unchanged.
+pub(crate) const SPEAKER_LABELLED_INSTRUCTION: &str = "Each transcript line starts with the speaker's name (\"Name: text\"); \"You\" is the person who recorded the meeting, and \"Speaker N\" is someone not yet named. Attribute decisions and statements to these names where it matters. For every action item, name its owner as \"Owner: <name>\" when the transcript shows who agreed to do it or who was asked; if the owner is unclear, write \"Owner: unassigned\". Never invent names.";
+
+/// Appends the speaker instruction to a prompt when the transcript is speaker-labelled.
+fn with_speaker_instruction(prompt: String, speaker_labelled: bool) -> String {
+    if speaker_labelled {
+        format!("{prompt}\n\n{SPEAKER_LABELLED_INSTRUCTION}")
+    } else {
+        prompt
+    }
+}
+
 fn build_chunk_summary_user_prompt(chunk: &str) -> String {
     format!(
         "{ENGLISH_BASE_SUMMARY_INSTRUCTION}\n\nProvide a concise but comprehensive summary of the following transcript chunk. Capture all key points, decisions, action items, and mentioned individuals. Do not include reasoning, self-correction, or meta-commentary — output only the summary content.\n\n<transcript_chunk>\n{chunk}\n</transcript_chunk>"
@@ -380,6 +393,7 @@ pub(crate) async fn generate_meeting_summary(
     summary_language: Option<&str>,
     detected_transcript_language: Option<&str>,
     cached_english: Option<&str>,
+    speaker_labelled: bool,
 ) -> Result<GeneratedMeetingSummary, String> {
     if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
         return Err("Summary generation was cancelled".to_string());
@@ -406,7 +420,7 @@ pub(crate) async fn generate_meeting_summary(
                     if cancellation_token.is_some_and(CancellationToken::is_cancelled) {
                         return Err("Summary generation was cancelled".to_string());
                     }
-                    let prompt = build_chunk_summary_user_prompt(chunk);
+                    let prompt = with_speaker_instruction(build_chunk_summary_user_prompt(chunk), speaker_labelled);
                     for attempt in 1..=MAX_CHUNK_ATTEMPTS {
                         let result = match generate_summary(
                             client, provider, model_name, api_key, "You are an expert meeting summarizer.",
@@ -469,7 +483,7 @@ pub(crate) async fn generate_meeting_summary(
                 content_to_summarize = if chunk_summaries.len() == 1 {
                     chunk_summaries.remove(0)
                 } else {
-                    let prompt = build_combine_summary_user_prompt(&chunk_summaries.join("\n---\n"));
+                    let prompt = with_speaker_instruction(build_combine_summary_user_prompt(&chunk_summaries.join("\n---\n")), speaker_labelled);
                     let completion = generate_summary(
                         client, provider, model_name, api_key,
                         "You are an expert at synthesizing meeting summaries.", &prompt,
@@ -488,9 +502,9 @@ pub(crate) async fn generate_meeting_summary(
             }
 
             info!("Generating final markdown report with template: {}", template_id);
-            let final_system_prompt = build_final_report_system_prompt(
-                &template.to_section_instructions(),
-                &template.to_markdown_structure(),
+            let final_system_prompt = with_speaker_instruction(
+                build_final_report_system_prompt(&template.to_section_instructions(), &template.to_markdown_structure()),
+                speaker_labelled,
             );
             let mut final_user_prompt =
                 format!("<transcript_chunks>\n{content_to_summarize}\n</transcript_chunks>\n");
@@ -679,6 +693,16 @@ mod tests {
 
         assert!(prompt.contains(ENGLISH_BASE_SUMMARY_INSTRUCTION));
         assert!(prompt.contains("<summaries>"));
+    }
+
+    #[test]
+    fn speaker_instruction_only_for_labelled_transcripts() {
+        let base = build_final_report_system_prompt("Fill", "# Title");
+        assert_eq!(with_speaker_instruction(base.clone(), false), base);
+        let labelled = with_speaker_instruction(base.clone(), true);
+        assert!(labelled.starts_with(&base));
+        assert!(labelled.contains("Owner: <name>"));
+        assert!(!base.contains("Owner:"));
     }
 
     #[test]

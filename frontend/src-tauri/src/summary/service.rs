@@ -344,6 +344,7 @@ impl SummaryService {
         custom_prompt: String,
         template_id: String,
         summary_language: Option<String>,
+        speaker_labelled: bool,
     ) {
         let start_time = Instant::now();
         info!(
@@ -568,6 +569,7 @@ impl SummaryService {
             summary_language.as_deref(),
             detected_summary_language.as_deref(),
             cached_english.as_deref(),
+            speaker_labelled,
         )
         .await;
 

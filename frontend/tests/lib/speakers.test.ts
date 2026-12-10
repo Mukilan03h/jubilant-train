@@ -7,6 +7,7 @@ import {
   paragraphs,
   speakerColour,
   speakerLabel,
+  summaryTranscript,
 } from '../../src/lib/speakers';
 
 const speakers: MeetingSpeaker[] = [
@@ -85,5 +86,18 @@ describe('speakers', () => {
     const upstream = '[00:00] one  \n[75:30] two   \n14:30:05 old  ';
     expect(formatTranscript(transcripts, [], { format: 'md' })).toBe(upstream);
     expect(formatTranscript([seg('one', 0, 1)], [], { format: 'txt', title: 'T' })).toBe('T\n\n[00:00] one');
+  });
+
+  test('summary transcript names speakers and merges turns', () => {
+    const named: MeetingSpeaker[] = [
+      { speakerId: 'you', label: 'You', defaultLabel: 'You' },
+      { speakerId: 'S1', label: 'Priya', defaultLabel: 'Speaker 1', displayName: 'Priya' },
+    ];
+    const out = summaryTranscript(
+      [seg('Can you send the deck?', 0, 2, 'you'), seg('Yes,', 3, 4, 'S1'), seg(' by Friday.', 4, 5, 'S1'), seg('Thanks', 6, 7, 'S2'), seg('(noise)', 8, 9)],
+      named,
+    );
+    expect(out).toBe('[00:00] You: Can you send the deck?\n[00:03] Priya: Yes, by Friday.\n[00:06] Speaker 2: Thanks\n[00:08] (noise)');
+    expect(summaryTranscript([seg('a', 0, 1)], named)).toBeNull();
   });
 });

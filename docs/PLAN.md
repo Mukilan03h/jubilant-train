@@ -59,8 +59,8 @@ New `src/diarization/`:
 * `mod.rs` — `Diarizer` trait: `diarize(&[f32], &DiarizeOptions, &Progress) -> DiarizationOutput
   { turns: Vec<SpeakerTurn{start_ms,end_ms,speaker_id}>, speakers: Vec<SpeakerProfile{embedding}> }`.
 * `fbank.rs` — Kaldi-compatible 80-bin log-mel filterbank (verified against `kaldi-native-fbank`).
-* `ort_diarizer.rs` — pyannote segmentation-3.0 + CAM++ embeddings + agglomerative clustering;
-  `speakrs_diarizer.rs` behind feature `diarization-speakrs`.
+* `ort_diarizer.rs` — pyannote segmentation-3.0 + CAM++ embeddings + agglomerative clustering.
+  (speakrs was measured and not shipped; see ARCHITECTURE_NOTES §7.)
 * `clustering.rs` — average-linkage cosine clustering, speaker-count hint, tiny-cluster merge (FR-5.4).
 * `alignment.rs` — pure `align(segments, turns) -> labelled segments` + paragraph merge (FR-6).
 * `models.rs` — diarization model catalog on the shared downloader.
@@ -73,12 +73,16 @@ Frontend: speaker chips with colours and filter in `VirtualizedTranscriptView.ts
 
 ## Phase 4: Speaker naming, memory, summaries (FR-7, FR-9)
 
-* `src/diarization/speaker_memory.rs`: cosine matching with threshold (pure, tested), repository
-  for `speakers` / `meeting_speakers`.
-* Commands `speakers_rename`, `speakers_list_saved`, `speakers_delete_saved`, `speakers_confirm_suggestion`.
-* `frontend/src/hooks/meeting-details/useSummaryGeneration.ts`: `Name: text` lines;
-  `src/summary/processor.rs`: owner instruction for action items; regenerate prompt after rename.
-* Settings page for saved voices.
+* `src/diarization/voices.rs`: one-to-one cosine matching at 0.75 within one embedding model (pure,
+  tested), rename / confirm / dismiss, saved-voice list, rename and delete; names carry over when a
+  meeting is diarized again.
+* Commands `speaker_rename`, `speaker_confirm_suggestion`, `speaker_dismiss_suggestion`,
+  `saved_voices_list`, `saved_voice_rename`, `saved_voice_delete`.
+* `frontend/src/hooks/meeting-details/useSummaryGeneration.ts`: `[MM:SS] Name: text` lines when the meeting
+  has speakers; `src/summary/processor.rs`: owner instruction for action items, only for labelled
+  transcripts (`api_process_transcript` gains optional `speakerLabelled`); "Regenerate summary" offered
+  after a rename.
+* Settings: saved voices under "Identify Speakers After Meeting".
 
 ## Phase 5: Polish (FR-3, FR-8)
 

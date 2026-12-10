@@ -194,6 +194,10 @@ async fn run(pool: &SqlitePool, models_root: &Path, meeting_id: &str, hint: Opti
     // Only speakers that ended up labelling a segment are kept, renumbered in order of appearance.
     let (speakers, labels) = keep_used_speakers(&output.speakers, labels);
     store::save_result(pool, meeting_id, embedding_model, &speakers, &labels).await?;
+    // Suggestions are a convenience: a failure here must not fail the run.
+    if let Err(e) = super::voices::suggest_for_meeting(pool, meeting_id).await {
+        log::warn!("speaker suggestions failed: {}", e);
+    }
     progress.report(1.0);
     Ok(Summary { meeting_id: meeting_id.to_string(), speakers: speakers.len(), labelled: labels.iter().filter(|l| l.1.is_some()).count() })
 }

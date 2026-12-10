@@ -5,6 +5,7 @@ import { TranscriptView } from '@/components/TranscriptView';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
 import { SpeakerBar } from './SpeakerBar';
+import { toast } from 'sonner';
 import { useMeetingDiarization } from '@/hooks/useMeetingDiarization';
 import { speakerColour, speakerLabel } from '@/lib/speakers';
 import { useCallback, useMemo, useState } from 'react';
@@ -15,6 +16,9 @@ interface TranscriptPanelProps {
   onPromptChange: (value: string) => void;
   onCopyTranscript: () => void;
   onExportTranscript?: (format: 'md' | 'txt') => void;
+  /** FR-9.3: offered after a speaker rename when the meeting already has a summary. */
+  hasSummary?: boolean;
+  onRegenerateSummary?: () => void;
   onOpenMeetingFolder: () => Promise<void>;
   isRecording: boolean;
   disableAutoScroll?: boolean;
@@ -40,6 +44,8 @@ export function TranscriptPanel({
   onPromptChange,
   onCopyTranscript,
   onExportTranscript,
+  hasSummary,
+  onRegenerateSummary,
   onOpenMeetingFolder,
   isRecording,
   disableAutoScroll = false,
@@ -97,6 +103,31 @@ export function TranscriptPanel({
         };
       });
   }, [convertedSegments, hiddenSpeakers, diarization.speakers]);
+  // FR-9.3: a name change makes an existing summary stale; offer to regenerate it.
+  const offerSummaryRegeneration = useCallback(() => {
+    if (!hasSummary || !onRegenerateSummary) return;
+    toast('Speaker names changed', {
+      description: 'The summary still uses the old names.',
+      action: { label: 'Regenerate summary', onClick: () => onRegenerateSummary() },
+      duration: 10000,
+    });
+  }, [hasSummary, onRegenerateSummary]);
+  const renameSpeaker = useCallback(
+    async (speakerId: string, name: string, remember: boolean) => {
+      const ok = await diarization.rename(speakerId, name, remember);
+      if (ok) offerSummaryRegeneration();
+      return ok;
+    },
+    [diarization.rename, offerSummaryRegeneration],
+  );
+  const confirmSpeaker = useCallback(
+    async (speakerId: string) => {
+      const ok = await diarization.confirmSuggestion(speakerId);
+      if (ok) offerSummaryRegeneration();
+      return ok;
+    },
+    [diarization.confirmSuggestion, offerSummaryRegeneration],
+  );
   const showSpeakerBar =
     !isRecording && !!meetingId && convertedSegments.length > 0;
 
@@ -127,6 +158,9 @@ export function TranscriptPanel({
           hasRun={!!diarization.run}
           onStart={diarization.start}
           onCancel={diarization.cancel}
+          onRename={renameSpeaker}
+          onConfirmSuggestion={confirmSpeaker}
+          onDismissSuggestion={diarization.dismissSuggestion}
         />
       )}
 

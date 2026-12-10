@@ -181,3 +181,22 @@ which supports the 0.75 starting threshold of FR-7.3.
   (requirement: < 180 s). Not yet measured on real meeting recordings.
 * Export (FR-10.5): Markdown or plain text through a native save dialog; copy uses the same formatter.
   With no speakers, copy output is byte-identical to upstream.
+
+## Speaker naming and summaries as built (Phase 4)
+
+* Rename (FR-7.1) sets `meeting_speakers.display_name`; segments keep their speaker id, so every segment
+  of that speaker shows the new name. An empty name restores "Speaker N".
+* "Remember this voice" (on by default, not offered for "You", which has no voice sample) stores the
+  speaker's CAM++ embedding in `speakers`. Renaming another speaker to the same name (case-insensitive)
+  folds the new sample into that voice as a running mean.
+* Suggestions (FR-7.3) are computed after each diarization run: unnamed speakers vs saved voices of the
+  same embedding model, cosine >= 0.75, one voice per speaker, best scores first. A suggestion is only
+  shown (name with a tick and a cross); it is applied when confirmed.
+* Re-running diarization (e.g. after re-transcription) keeps the names of speakers whose voice matches a
+  named speaker of the previous run.
+* Summaries (FR-9.1, FR-9.2): with speakers, the summary model receives `[MM:SS] Name: text` lines (one
+  per speaker turn) and an instruction to name action-item owners ("Owner: unassigned" when unclear).
+  Without speakers, the payload and prompts are byte-identical to upstream.
+* After a rename or a confirmed suggestion, a meeting with a summary offers "Regenerate summary" (FR-9.3).
+* Not verified: suggestion quality on real meetings (the 0.75 threshold comes from FLEURS clips) and
+  owner extraction quality, which depends on the summary model.

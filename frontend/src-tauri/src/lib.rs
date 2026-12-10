@@ -823,6 +823,12 @@ pub fn run() {
             diarization::commands::diarization_cancel,
             diarization::commands::diarization_get_meeting,
             diarization::commands::export_transcript_file,
+            diarization::commands::speaker_rename,
+            diarization::commands::speaker_confirm_suggestion,
+            diarization::commands::speaker_dismiss_suggestion,
+            diarization::commands::saved_voices_list,
+            diarization::commands::saved_voice_rename,
+            diarization::commands::saved_voice_delete,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

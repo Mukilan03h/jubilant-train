@@ -1,9 +1,9 @@
-//! Tauri commands for speaker identification (FR-5, FR-10.3).
+//! Tauri commands for speaker identification (FR-5, FR-10.3) and speaker naming (FR-7).
 //!
 //! Model download events: `diarization-models-download-progress {progress}`,
 //! `diarization-models-download-complete`, `diarization-models-download-error {error, cancelled}`.
 
-use super::{models, service, store};
+use super::{models, service, store, voices};
 use crate::model_fetch::LocalState;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -218,4 +218,54 @@ pub async fn export_transcript_file<R: Runtime>(app: AppHandle<R>, default_name:
     let path = path.into_path().map_err(|e| format!("Unsupported location: {}", e))?;
     tokio::fs::write(&path, contents).await.map_err(|e| format!("Could not save {}: {}", path.display(), e))?;
     Ok(Some(path.display().to_string()))
+}
+
+fn pool<R: Runtime>(app: &AppHandle<R>) -> sqlx::SqlitePool {
+    app.state::<AppState>().db_manager.pool().clone()
+}
+
+/// Renames a speaker in one meeting (FR-7.1); with `remember`, saves the voice under the name (FR-7.2).
+/// An empty name restores the default label. Returns the meeting's speakers.
+#[command]
+pub async fn speaker_rename<R: Runtime>(
+    app: AppHandle<R>,
+    meeting_id: String,
+    speaker_id: String,
+    name: String,
+    remember: bool,
+) -> Result<Vec<store::MeetingSpeaker>, String> {
+    let pool = pool(&app);
+    voices::rename_speaker(&pool, &meeting_id, &speaker_id, &name, remember).await?;
+    store::meeting_speakers(&pool, &meeting_id).await.map_err(|e| e.to_string())
+}
+
+/// Accepts the suggested saved voice for a speaker (FR-7.3).
+#[command]
+pub async fn speaker_confirm_suggestion<R: Runtime>(app: AppHandle<R>, meeting_id: String, speaker_id: String) -> Result<Vec<store::MeetingSpeaker>, String> {
+    let pool = pool(&app);
+    voices::confirm_suggestion(&pool, &meeting_id, &speaker_id).await?;
+    store::meeting_speakers(&pool, &meeting_id).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn speaker_dismiss_suggestion<R: Runtime>(app: AppHandle<R>, meeting_id: String, speaker_id: String) -> Result<Vec<store::MeetingSpeaker>, String> {
+    let pool = pool(&app);
+    voices::dismiss_suggestion(&pool, &meeting_id, &speaker_id).await?;
+    store::meeting_speakers(&pool, &meeting_id).await.map_err(|e| e.to_string())
+}
+
+/// Saved voices for Settings (FR-7.4).
+#[command]
+pub async fn saved_voices_list<R: Runtime>(app: AppHandle<R>) -> Result<Vec<voices::SavedVoiceInfo>, String> {
+    voices::list_voices(&pool(&app)).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn saved_voice_rename<R: Runtime>(app: AppHandle<R>, id: String, name: String) -> Result<(), String> {
+    voices::rename_voice(&pool(&app), &id, &name).await
+}
+
+#[command]
+pub async fn saved_voice_delete<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
+    voices::delete_voice(&pool(&app), &id).await.map_err(|e| e.to_string())
 }

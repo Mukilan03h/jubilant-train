@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { Switch } from '@/components/ui/switch';
+import { SavedVoicesSettings } from './SavedVoicesSettings';
 
 interface ModelsStatus {
   state: { state: 'available' | 'missing' | 'partial' | 'corrupted' };
@@ -152,6 +153,9 @@ export function SpeakerIdentificationSettings() {
           <div className="h-full bg-blue-600 transition-all" style={{ width: `${progress?.percent ?? 0}%` }} />
         </div>
       )}
+      <div className="pt-3 border-t">
+        <SavedVoicesSettings />
+      </div>
     </div>
   );
 }

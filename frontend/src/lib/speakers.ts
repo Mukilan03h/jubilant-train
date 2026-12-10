@@ -167,3 +167,20 @@ export function formatTranscript(
   }
   return lines.join('\n').trimEnd() + '\n';
 }
+
+/**
+ * FR-9.1: transcript for the summary model as "[MM:SS] Name: text" lines, one per speaker turn.
+ * Returns `null` when no segment has a speaker, so the caller keeps upstream's payload unchanged.
+ */
+export function summaryTranscript(segments: SpeakerSegment[], speakers: MeetingSpeaker[]): string | null {
+  if (!segments.some((s) => s.speaker_id)) return null;
+  return paragraphs(segments)
+    .map((p) => {
+      const first = p.segments[0];
+      const time = legacyTimestamp(p.start, first.timestamp ?? '');
+      const text = p.segments.map((s) => s.text.trim()).filter(Boolean).join(' ');
+      const name = speakerLabel(p.speakerId, speakers);
+      return `${time} ${name ? `${name}: ` : ''}${text}`;
+    })
+    .join('\n');
+}

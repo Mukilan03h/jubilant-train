@@ -206,6 +206,8 @@ export default function PageContent({
               onPromptChange={setCustomPrompt}
               onCopyTranscript={copyOperations.handleCopyTranscript}
               onExportTranscript={copyOperations.handleExportTranscript}
+              hasSummary={!!meetingData.aiSummary}
+              onRegenerateSummary={() => void summaryGeneration.handleRegenerateSummary()}
               onOpenMeetingFolder={meetingOperations.handleOpenMeetingFolder}
               isRecording={isRecording}
               disableAutoScroll={true}

@@ -136,6 +136,18 @@ pub async fn save_result(
 ) -> sqlx::Result<()> {
     let now = Utc::now().to_rfc3339();
     let mut tx = pool.begin().await?;
+    // Names given to the previous run's speakers carry over to matching voices (FR-7.1).
+    let previous: Vec<(Vec<f32>, String, String, Option<String>)> = sqlx::query(
+        "SELECT embedding, embedding_model, display_name, saved_speaker_id FROM meeting_speakers
+         WHERE meeting_id = ? AND speaker_id <> ? AND display_name IS NOT NULL AND embedding IS NOT NULL AND embedding_model IS NOT NULL",
+    )
+    .bind(meeting_id)
+    .bind(SPEAKER_YOU)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|r| (blob_to_embedding(r.get::<Vec<u8>, _>("embedding").as_slice()), r.get("embedding_model"), r.get("display_name"), r.get("saved_speaker_id")))
+    .collect();
     sqlx::query("DELETE FROM meeting_speakers WHERE meeting_id = ? AND speaker_id <> ?")
         .bind(meeting_id)
         .bind(SPEAKER_YOU)
@@ -157,6 +169,8 @@ pub async fn save_result(
         .execute(&mut *tx)
         .await?;
     }
+    let new_ids: Vec<(String, Vec<f32>)> = speakers.iter().enumerate().map(|(i, s)| (speaker_id(i), s.embedding.clone())).collect();
+    super::voices::carry_names(&mut tx, meeting_id, embedding_model, &previous, &new_ids).await?;
     let has_mic: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM transcripts WHERE meeting_id = ? AND channel = ?)")
         .bind(meeting_id)
         .bind(CHANNEL_MIC)

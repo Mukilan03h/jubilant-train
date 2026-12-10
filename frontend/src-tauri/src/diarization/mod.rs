@@ -13,6 +13,7 @@ pub mod models;
 pub mod ort_diarizer;
 pub mod service;
 pub mod store;
+pub mod voices;
 
 use anyhow::Result;
 

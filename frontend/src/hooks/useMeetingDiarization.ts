@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
-import { MeetingDiarization } from '@/lib/speakers';
+import { MeetingDiarization, MeetingSpeaker } from '@/lib/speakers';
 
 interface StartResult {
   status: 'started' | 'skipped';
@@ -98,6 +98,34 @@ export function useMeetingDiarization(meetingId: string | undefined, onLabelsCha
     await invoke<boolean>('diarization_cancel', { meetingId }).catch(() => false);
   }, [meetingId]);
 
+  // FR-7: rename, confirm or dismiss a suggestion. Each returns the meeting's updated speakers.
+  const updateSpeakers = useCallback(
+    async (command: string, args: Record<string, unknown>): Promise<boolean> => {
+      if (!meetingId) return false;
+      try {
+        const speakers = await invoke<MeetingSpeaker[]>(command, { meetingId, ...args });
+        setData(d => (d ? { ...d, speakers } : { run: null, running: false, speakers }));
+        return true;
+      } catch (e) {
+        toast.error(typeof e === 'string' ? e : 'Could not update the speaker');
+        return false;
+      }
+    },
+    [meetingId],
+  );
+  const rename = useCallback(
+    (speakerId: string, name: string, remember: boolean) => updateSpeakers('speaker_rename', { speakerId, name, remember }),
+    [updateSpeakers],
+  );
+  const confirmSuggestion = useCallback(
+    (speakerId: string) => updateSpeakers('speaker_confirm_suggestion', { speakerId }),
+    [updateSpeakers],
+  );
+  const dismissSuggestion = useCallback(
+    (speakerId: string) => updateSpeakers('speaker_dismiss_suggestion', { speakerId }),
+    [updateSpeakers],
+  );
+
   return {
     speakers: data?.speakers ?? [],
     run: data?.run ?? null,
@@ -107,5 +135,8 @@ export function useMeetingDiarization(meetingId: string | undefined, onLabelsCha
     start,
     cancel,
     refresh,
+    rename,
+    confirmSuggestion,
+    dismissSuggestion,
   };
 }

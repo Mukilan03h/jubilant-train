@@ -472,6 +472,8 @@ pub async fn api_process_transcript<R: Runtime>(
     template_id: Option<String>,
     summary_language: Option<String>,
     _auth_token: Option<String>,
+    // Fork (FR-9): true when `text` is "[MM:SS] Name: text" lines; adds the action-item owner instruction.
+    speaker_labelled: Option<bool>,
 ) -> Result<ProcessTranscriptResponse, String> {
     use uuid::Uuid;
 
@@ -539,6 +541,7 @@ pub async fn api_process_transcript<R: Runtime>(
             final_prompt,
             final_template_id,
             summary_language,
+            speaker_labelled.unwrap_or(false),
         )
         .await;
     });
