@@ -1,0 +1,27 @@
+{
+  "name": "meetily-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local meeting bot for Meetily: joins Google Meet and Microsoft Teams meetings and records them on this machine.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "meetily-bot": "src/main.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "install-browser": "playwright install chromium",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "playwright": "1.63.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.0"
+  },
+  "packageManager": "pnpm@9.15.9"
+}
