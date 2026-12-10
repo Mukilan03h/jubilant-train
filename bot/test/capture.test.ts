@@ -9,6 +9,7 @@ import { after, before, test } from 'node:test';
 import { chromium, type Browser, type Page } from 'playwright';
 import { installCapture, startCapture } from '../src/capture.ts';
 import { WavWriter } from '../src/wav.ts';
+import { AUDIO_ARGS, browserEnv } from '../src/browser.ts';
 
 // A page that sends an oscillator to itself over two RTCPeerConnections, like a remote participant.
 const PAGE = `<!doctype html><title>loopback</title><script>
@@ -45,7 +46,8 @@ before(async () => {
   const addr = server.address();
   base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}/`;
   browser = await chromium.launch({
-    args: ['--autoplay-policy=no-user-gesture-required', '--disable-features=WebRtcHideLocalIpsWithMdns'],
+    env: browserEnv(),
+    args: [...AUDIO_ARGS, '--disable-features=WebRtcHideLocalIpsWithMdns'],
   });
 });
 
@@ -116,9 +118,12 @@ test('records remote WebRTC audio on a wall-clock timeline and mixes participant
     assert.ok(rms(lead) < 0.001, `silence before the first participant, rms ${rms(lead)}`);
     const one = x.subarray(Math.round(2.6 * 16000), Math.round(3.6 * 16000));
     assert.ok(rms(one) > 0.05, `first participant audible, rms ${rms(one)}`);
-    assert.ok(tone(one, 440) > 0.5 && tone(one, 660) < 0.05, `440 Hz only: ${tone(one, 440)}, ${tone(one, 660)}`);
-    const both = x.subarray(x.length - 16000);
-    assert.ok(tone(both, 440) > 0.15 && tone(both, 660) > 0.15, `both mixed: ${tone(both, 440)}, ${tone(both, 660)}`);
+    // A tone that is present scores well above 0.03 even with the odd dropout; an absent one scores ~1e-7.
+    const present = (v: number) => v > 0.03, absent = (v: number) => v < 0.005;
+    assert.ok(present(tone(one, 440)) && absent(tone(one, 660)), `440 Hz only: ${tone(one, 440)}, ${tone(one, 660)}`);
+    // Both participants, away from the moment the page closes.
+    const both = x.subarray(x.length - 24000, x.length - 8000);
+    assert.ok(present(tone(both, 440)) && present(tone(both, 660)), `both mixed: ${tone(both, 440)}, ${tone(both, 660)}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

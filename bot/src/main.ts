@@ -16,6 +16,7 @@ import { JobManager, type SessionRunner } from './jobs.ts';
 import { createApi, VERSION } from './server.ts';
 import { MeetingSession } from './session.ts';
 import { wavHeader } from './wav.ts';
+import { AUDIO_ARGS, browserEnv } from './browser.ts';
 
 const { values } = parseArgs({
   options: {
@@ -53,11 +54,12 @@ async function getBrowser(): Promise<Browser> {
   launching ??= chromium
     .launch({
       headless: !values.headed,
+      env: browserEnv(),
       args: [
         '--use-fake-ui-for-media-stream',
         '--use-fake-device-for-media-stream',
         `--use-file-for-fake-audio-capture=${silence}`,
-        '--autoplay-policy=no-user-gesture-required',
+        ...AUDIO_ARGS,
         '--disable-blink-features=AutomationControlled',
       ],
     })
@@ -89,7 +91,7 @@ const server = createApi(jobs, token);
 server.listen(port, values.host, () => {
   console.log(`Meetily bot ${VERSION} listening on http://${values.host}:${port}`);
   console.log(`Data folder: ${dataDir}`);
-  console.log(`Access token (paste into Meetily > Settings > Meeting Bot): ${token}`);
+  console.log(`Access token (Meetily > Meeting Bot; found automatically on this machine): ${token}`);
   if (values.host !== '127.0.0.1' && values.host !== 'localhost' && values.host !== '::1') {
     console.warn('Warning: listening beyond this machine. Anyone on the network with the token can control the bot.');
   }

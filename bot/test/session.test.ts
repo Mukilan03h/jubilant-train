@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type BrowserContext } from 'playwright';
 import { MeetingSession, type SessionLimits, type SessionUpdate } from '../src/session.ts';
+import { AUDIO_ARGS, browserEnv } from '../src/browser.ts';
 
 const PARTICIPANT = `
 async function addParticipant(freq) {
@@ -65,7 +66,8 @@ document.querySelector('button').onclick = () => {
 let browser: Browser;
 before(async () => {
   browser = await chromium.launch({
-    args: ['--autoplay-policy=no-user-gesture-required', '--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+    env: browserEnv(),
+    args: [...AUDIO_ARGS, '--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
   });
 });
 after(async () => browser?.close());
